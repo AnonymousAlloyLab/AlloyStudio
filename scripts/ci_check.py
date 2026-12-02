@@ -120,8 +120,11 @@ def execute(name, root=ROOT):
             # builds use timestamped names; assemble this private test input
             # explicitly from the classes prepared by the preceding build.
             build_package(root, root / 'build/iis/alloy-studio-iis.zip')
+        # Python runs the entire regression inventory, including real JVMs.
+        # Leave the rest of the Linux job time for proof and browser checks.
+        timeout = 45 * 60 if name == 'python' else 30 * 60
         result = subprocess.run(commands[name], cwd=root, env=environment, capture_output=True,
-                                text=True, encoding='utf-8', errors='replace', timeout=1800, check=False)
+                                text=True, encoding='utf-8', errors='replace', timeout=timeout, check=False)
         if name == 'python':
             if private_report.is_symlink() or not private_report.is_file():
                 raise ValueError('Python outcome report must be a regular file.')
@@ -143,6 +146,9 @@ def execute(name, root=ROOT):
         # Captured stdout/stderr are intentionally not logged or uploaded: assertion
         # failures can contain private models. Python names are projected from
         # the frozen source registry; all other diagnostic codes are fixed.
+    except subprocess.TimeoutExpired:
+        report['status'] = 'UNAVAILABLE'
+        report['failure_code'] = 'CI_CHECK_TIMEOUT'
     except (OSError, ValueError, KeyError, AttributeError, TypeError, SyntaxError, subprocess.SubprocessError):
         report['status'] = 'UNAVAILABLE'
     finally:

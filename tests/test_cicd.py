@@ -388,7 +388,8 @@ class DashboardTests(unittest.TestCase):
                     if mode == 'malformed_json':
                         raw.write_text('PRIVATE_SENTINEL not JSON')
                     if mode == 'timeout':
-                        raise subprocess.TimeoutExpired(command, 1800, 'PRIVATE_SENTINEL', 'PRIVATE_SENTINEL')
+                        self.assertEqual(kwargs['timeout'], 45 * 60)
+                        raise subprocess.TimeoutExpired(command, kwargs['timeout'], 'PRIVATE_SENTINEL', 'PRIVATE_SENTINEL')
                     return subprocess.CompletedProcess(command, 1, 'PRIVATE_SENTINEL', 'PRIVATE_SENTINEL')
                 stream = StringIO()
                 with patch.object(ci_check, 'revision', return_value={'sha': SHA, 'dirty': False}), \
@@ -396,6 +397,7 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(ci_check.execute('python', self.root), 1)
                 report = json.loads((self.root / 'build/ci/python.json').read_text())
                 self.assertEqual(report['status'], 'UNAVAILABLE')
+                self.assertEqual(report.get('failure_code'), 'CI_CHECK_TIMEOUT' if mode == 'timeout' else None)
                 self.assertEqual(report['failedRegisteredTests'], [])
                 self.assertNotIn('PRIVATE_SENTINEL', stream.getvalue() + json.dumps(report))
                 self.assertFalse((self.root / 'build/ci/unittest-private.json').exists())

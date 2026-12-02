@@ -3,19 +3,19 @@
 Only exercise IDs and generic assertions are printed; private model bodies are
 never included in test names, assertion output, or subprocess error output.
 """
-from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
 import subprocess
 import unittest
 
+from engine_workers import EnginePool, EngineUnavailable
+from runtime_dependencies import ProcessBudget, runtime_classpath
 from server import model
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMAND = ['java', '-Xmx256m', '-XX:ActiveProcessorCount=2', '-cp',
-           str(ROOT / 'build/engine/classes') + ':' + str(ROOT / 'vendor/acgn/lib/*'),
+COMMAND = ['java', '-Xmx256m', '-XX:ActiveProcessorCount=2', '-cp', runtime_classpath(ROOT),
            'live.LiveFeedback']
 METRIC = 'acgn-fast-rewrite-canonical-distance'
 SAFE_PATH = re.compile(r'(?:temporal|matrix|quantifier|normalForm\[\d+\]\.(?:matrix|quantifier)(?:\[\d+\])?)(?:\.child\[\d+\])*\Z')
@@ -40,12 +40,14 @@ def invoke(student_source, oracle_source, predicate='target'):
         raise AssertionError('Engine response was not exactly one JSON object') from None
 
 
-def case(record, self_match):
+def case(pool, record, self_match):
     reference = model(record, record['oracleBody'])
     learner = reference if self_match else model(record, record['starter'])
     try:
-        return record['id'], self_match, invoke(learner, reference, record['predicate']), None
-    except (AssertionError, OSError) as error:
+        result = pool.evaluate('feedback', {'studentSource': learner, 'oracleSource': reference,
+                                            'predicate': record['predicate']}, 12)
+        return record['id'], self_match, result, None
+    except (EngineUnavailable, OSError) as error:
         return record['id'], self_match, None, type(error).__name__
 
 
@@ -55,11 +57,15 @@ class EngineCorpusTests(unittest.TestCase):
         if not (ROOT / 'build/engine/classes/live/LiveFeedback.class').is_file():
             raise AssertionError('Build the actual JVM engine before running closure tests')
         cls.records = json.loads((ROOT / 'exercises/catalogue.json').read_text())['exercises']
-        tasks = [(record, self_match) for record in cls.records for self_match in (False, True)]
-        # Bound cold-JVM contention on small CI runners while retaining the
-        # unchanged 8s analysis allowance and strict complete-result checks.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            cls.results = list(pool.map(lambda args: case(*args), tasks))
+        # Exercise the production framed worker, including isolation between
+        # successive drafts. Focused tests below still launch the cold CLI.
+        pool = EnginePool(ROOT, 'java', feedback_workers=1, budget=ProcessBudget())
+        try:
+            cls.results = [case(pool, record, self_match)
+                           for record in cls.records for self_match in (False, True)]
+        finally:
+            if pool.close()['processBudget']['reserved'] != 0:
+                raise AssertionError('Corpus worker failed to release its process reservation')
 
     def assert_valid_feedback(self, result):
         self.assertEqual(result.get('status'), 'ok', 'Engine did not normalize and compare this fixture')

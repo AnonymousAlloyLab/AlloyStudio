@@ -167,17 +167,21 @@ class CanonicalStructureTests(unittest.TestCase):
                         self.assertEqual(span['formIndex'], parent['formIndex'])
 
     def test_binding_metric_order_maps_back_to_render_order_by_identity(self):
-        environment = 'sig A {s:set A}\nsig B {r:set B}\n'
-        result = self.locate('all x:B, y:A | no x.r and no y.s', environment)
-        bindings = [op for op in result['operations'] if op['component'] == 'quantifier']
-        self.assertEqual(len(bindings), 2)
-        spans = [self.span(result, op) for op in bindings]
-        self.assertTrue(bindings[0]['expected'].endswith(' A'))
-        self.assertTrue(bindings[1]['expected'].endswith(' B'))
-        # The canonical metric sorts same-kind bindings by type, while the
-        # displayed prefix keeps the original binding list. Index arithmetic
-        # against printed order alone would select the other declaration.
-        self.assertGreater(spans[0]['start'], spans[1]['start'])
+        environment = 'sig A {s:set A}\nsig B {r:set B, t:set A}\n'
+        # Both metric paths order the declarations by type (A, B). The v3.5
+        # canonical display puts B first in the joined relation example only.
+        for matrix, first_displayed in [('no x.r and no y.s', 'A'), ('x.r.t = y.s', 'B')]:
+            with self.subTest(matrix=matrix):
+                result = self.locate('all x:B, y:A | ' + matrix, environment)
+                bindings = [op for op in result['operations'] if op['component'] == 'quantifier']
+                self.assertEqual([op['expected'] for op in bindings], ['ALL y : one A', 'ALL x : one B'])
+                # span() verifies the exact text selected at each metric path.
+                a, b = [self.span(result, op) for op in bindings]
+                self.assertEqual(a['formIndex'], b['formIndex'])
+                if first_displayed == 'A':
+                    self.assertLess(a['start'], b['start'])
+                else:
+                    self.assertGreater(a['start'], b['start'])
 
     def test_insertion_anchor_selects_the_existing_node_without_target_expression(self):
         result = self.locate('some (A.r) and no (A.s)')

@@ -116,13 +116,16 @@ public final class InjectiveVariableReplayTest {
                 && a.getMatrixQuantiVars().get(0).getCarrierTypeName().equals("Class")
                 && b.getMatrixQuantiVars().get(0).getName().equals("_q0")
                 && b.getMatrixQuantiVars().get(0).getCarrierTypeName().equals("Person"),"same alpha spelling, different source binders/types");
-        check(a.getMatrixQuantiVars().get(1).getName().equals("_q1")
-                && a.getMatrixQuantiVars().get(1).getCarrierTypeName().equals("Person"),"selected compatible source is q1, not q0");
+        // The retired witness was generated before the Group binder moved ahead of p.
+        int personIndex=args.length==0 ? 2 : 1;
+        var person=a.getMatrixQuantiVars().get(personIndex);
+        check(person.getName().equals("_q"+personIndex) && person.getCarrierTypeName().equals("Person"),
+                "selected source Person binder");
         var left=NormalForm.fastComparisonViews(List.of(a)).get(0).getMatrixEGraph();
         var right=NormalForm.fastComparisonViews(List.of(b)).get(0).getMatrixEGraph();
         JSONObject arm=report.getJSONObject("fast"); var phases=arm.getJSONArray("phases");
         check(phases.length()==1 && phases.getJSONObject(0).getInt("phase")==0,"phase linkage");
-        var mapping=Map.of("_q1","_q0");
+        var mapping=Map.of(person.getName(),"_q0");
         check(phases.getJSONObject(0).getJSONObject("alphaMapping").similar(new JSONObject(mapping)),"selected mapping");
         var receipt=phases.getJSONObject(0).getJSONObject("receipt");
         if(args.length!=0) {
@@ -130,7 +133,7 @@ public final class InjectiveVariableReplayTest {
             reject(() -> checker(mapping,true).verify(left,right,receipt),"shorter17 rejected by one-to-one target contract");
         } else check(checker(mapping,true).verify(left,right,receipt)==15 && arm.getInt("distance")==18,"repaired native18 replay");
         reject(() -> checker(mapping,true).verify(right,left,receipt),"substituted endpoint");
-        reject(() -> checker(Map.of("_q0","_q0","_q1","_q0"),true),"noninjective selected map");
+        reject(() -> checker(Map.of("_q0","_q0",person.getName(),"_q0"),true),"noninjective selected map");
         var declarations=arm.getJSONObject("declarationSlice");
         var components=declarations.getJSONArray("components");
         check(components.length()==1 && DeclarationReplay.verify(declarations(a),declarations(b),

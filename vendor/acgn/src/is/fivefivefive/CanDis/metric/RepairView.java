@@ -652,6 +652,7 @@ public final class RepairView {
 
     private final TemporalNode temporalRoot;
     private final List<Phase> phases;
+    private final boolean hasNonSingletonDeclaration;
     private final SemanticProfile semanticProfile;
     private final StructuralKey producerObservationKey;
     private final String producerObservationDigest;
@@ -700,6 +701,8 @@ public final class RepairView {
             boolean certifiedProjection, List<PhaseCoordinate> phaseCoordinates) {
         this.temporalRoot = Objects.requireNonNull(temporalRoot, "temporalRoot");
         this.phases = immutable(phases, "phase");
+        this.hasNonSingletonDeclaration = this.phases.stream().anyMatch(p -> p.quantifiers().stream()
+                .anyMatch(q -> !q.cardinality().equals("ONE")));
         this.semanticProfile = Objects.requireNonNull(
                 semanticProfile, "semanticProfile");
         this.producerObservationKey = Objects.requireNonNull(
@@ -749,6 +752,8 @@ public final class RepairView {
     public TemporalNode temporalRoot() {
         return temporalRoot;
     }
+
+    boolean hasNonSingletonDeclaration() { return hasNonSingletonDeclaration; }
 
     public List<Phase> phases() {
         return phases;

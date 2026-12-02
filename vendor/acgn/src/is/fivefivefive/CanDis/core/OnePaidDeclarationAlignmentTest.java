@@ -117,11 +117,14 @@ public final class OnePaidDeclarationAlignmentTest {
         check(sourceNodes(unobserved.get(0).getCertificationMatrixEGraph()).stream().noneMatch(n->
                 n.getOpcode()==EGraphNode.Opcode.VARIABLE && u.getName().equals(n.getAlphaName())),
                 "Person control has no u occurrence or subset guard");
-        check(!FastPaidDeclarationAlignment.supports(unobserved),"genuinely unobserved grouped slot stays unsupported");
-        for(String replacement:List.of("one t:set Teacher","one disj t,u:Teacher"))
-            check(!FastPaidDeclarationAlignment.supports(prepare(CompUtil.parseEverything_fromString(
-                    A4Reporter.NOP,natural.replace("one t:Teacher",replacement)),"inv8")),
-                    "SET/disjoint boundary "+replacement);
+        check(FastPaidDeclarationAlignment.supports(unobserved) && unobserved.get(0).matrixDeclarationsMatchSource(),
+                "the unobserved coordinate still belongs to a source-issued grouped declaration");
+        for(String replacement:List.of("one t:set Teacher","one disj t,u:Teacher")){
+            var changed=prepare(CompUtil.parseEverything_fromString(
+                    A4Reporter.NOP,natural.replace("one t:Teacher",replacement)),"inv8");
+            check(FastPaidDeclarationAlignment.supports(changed)==replacement.contains("disj"),"SET/disjoint boundary "+replacement);
+            check(!FastPaidDeclarationAlignment.supportsDirectEndpoint(changed),"the alteration cannot select the exclusive direct route");
+        }
         return checks-before;
     }
     public static void main(String[] args) throws Exception {

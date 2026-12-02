@@ -238,7 +238,10 @@ public final class LocalPaidDeclarationShorterReplayTest {
             if (mapping[i] >= 0) require(targets.add(mapping[i])
                     );
         }
-        check(Arrays.equals(mapping,reverse ? new int[]{1} : new int[]{-1,0,-1}), "archived scoped mapping");
+        int paidSlot = archived == null ? 2 : 1;
+        int[] expectedMapping = reverse ? new int[]{paidSlot} : new int[]{-1,-1,-1};
+        if (!reverse) expectedMapping[paidSlot] = 0;
+        check(Arrays.equals(mapping,expectedMapping), "source-linked scoped mapping");
         JSONObject receipt = phases.getJSONObject(0).getJSONObject("receipt");
         int matrix = checker(mapping).verify(a.matrix(),b.matrix(),receipt);
         check(matrix == 24, "shorter matrix24 independently replayed");
@@ -267,8 +270,8 @@ public final class LocalPaidDeclarationShorterReplayTest {
         changedAdmission.getJSONArray("source").getJSONObject(0).put("admission","foreign domain");
         reject(() -> DeclarationReplay.verify(as,bs,changedAdmission),"foreign typed declaration premise rejected");
         JSONObject paid = arm.getJSONObject("selectedQuantifierCorrespondence");
-        check(paid.similar(reverse ? new JSONObject().put("0",1)
-                : new JSONObject().put("1",0)), "selected paid correspondence");
+        check(paid.similar(reverse ? new JSONObject().put("0",paidSlot)
+                : new JSONObject().put(Integer.toString(paidSlot),0)), "selected paid correspondence");
         Map<Integer,Integer> replayed = new HashMap<>();
         for (Object item : quant.getJSONArray("operations")) {
             JSONObject op = (JSONObject)item;
@@ -281,8 +284,8 @@ public final class LocalPaidDeclarationShorterReplayTest {
         }
         check(new JSONObject(replayed).similar(paid), "paid mapping carried only by replayed declaration updates");
         Phase original=reverse?b:a, target=reverse?a:b;
-        check(original.quantifiers().get(1).quantifier().equals("SOME")
-                && target.quantifiers().get(0).quantifier().equals("ALL"),"outer Student/Teacher update remains paid");
+        check(original.quantifiers().get(paidSlot).quantifier().equals("SOME")
+                && target.quantifiers().get(0).quantifier().equals("ALL"),"outer existential-to-universal update remains paid");
         JSONObject badLocal=new JSONObject(receipt.toString().replace("@local[0:0]","_q0"));
         reject(() -> checker(mapping).verify(a.matrix(),b.matrix(),badLocal),"local-to-outer variable substitution");
         JSONObject temporal = arm.getJSONObject("temporalSlice");

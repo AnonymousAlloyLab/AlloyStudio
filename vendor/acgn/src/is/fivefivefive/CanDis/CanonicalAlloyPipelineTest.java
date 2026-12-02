@@ -9,6 +9,7 @@ import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -26,6 +27,7 @@ import is.fivefivefive.ACGN.alloy.ConstSymbol;
 import is.fivefivefive.ACGN.alloy.ExactAlloyType;
 import is.fivefivefive.ACGN.util.GlobalVariables;
 import is.fivefivefive.ACGN.visitor.MASGVisitor;
+import is.fivefivefive.CanDis.canonical.CanonicalObservation;
 import is.fivefivefive.CanDis.core.CanonicalDistance;
 import is.fivefivefive.CanDis.core.EGraphNode;
 import is.fivefivefive.CanDis.core.EGraphNode.Metatype;
@@ -3096,9 +3098,31 @@ public final class CanonicalAlloyPipelineTest {
                                 && method.getParameterCount() == 3),
                 "repair projection must expose no caller-supplied authority field");
 
-        RepairView view = RepairProjection.project(result, List.of(form));
+        // A caller-owned collection may change after validation. Every subsequent read
+        // of a phase must come from the private snapshot used for the identity check.
+        List<NormalForm> callerPhases = new AbstractList<>() {
+            private int reads;
+
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public NormalForm get(int index) {
+                java.util.Objects.checkIndex(index, size());
+                if (++reads != 1) {
+                    throw new AssertionError("projection reread the caller's phase list");
+                }
+                return form;
+            }
+        };
+        RepairView view = RepairProjection.project(result, callerPhases);
         check("true".equals(view.phases().get(0).matrix().payload()),
                 "projection must retain the frozen certified source payload");
+        check(view.producerObservationDigest().equals(
+                        new CanonicalObservation(result.canonicalKey()).digest()),
+                "projection digest must be derived from the adapter result's key");
     }
 
     private static void checkEmptyRelationArity(CompModule module) throws Exception {
@@ -4482,23 +4506,23 @@ public final class CanonicalAlloyPipelineTest {
                 + "}\n"
                 + "pred unequalAlphaRight { all y: S | no y.r }\n"
                 + "pred scopedMaximum {\n"
-                + "  all a, b, c: S | a in S and b in S and c in S\n"
-                + "  all d: S | d in S\n"
-                + "  all e, f: S | e in S and f in S\n"
-                + "  all g: S | g in S\n"
-                + "  all h: S | all i: T | h in S and i in T\n"
+                + "  all a, b, c: S | some a.r and some b.r and some c.r\n"
+                + "  all d: S | some d.q\n"
+                + "  all e, f: S | some e.q and some f.r\n"
+                + "  all g: S | some (S-g)\n"
+                + "  all h: S | all i: T | some h.r.r and some (T-i)\n"
                 + "}\n"
-                + "pred nestedAll { all a: S | all b: S | a in S and b in S }\n"
+                + "pred nestedAll { all a: S | all b: S | some a.r and some b.q }\n"
                 + "pred allUnderOr { (all a: S | some (S-a)) or (all b: S | some (S-b)) }\n"
                 + "pred someUnderOr { (some a: S | some (S-a)) or (some b: S | some (S-b)) }\n"
                 + "pred nestedSomeUnderOr {\n"
-                + "  (some a: S | some b: S | a in S and b in S)\n"
-                + "  or (some c: S | some d: S | c in S and d in S)\n"
+                + "  (some a: S | some b: S | some a.r and some b.q)\n"
+                + "  or (some c: S | some d: S | no c.q and no d.r)\n"
                 + "}\n"
                 + "pred someUnderAnd { (some a: S | some (S-a)) and (some b: S | some (S-b)) }\n"
                 + "pred quantifierBarrier {\n"
                 + "  (all x: S | some (S-x))\n"
-                + "  and (some y: T | all z: S | y in T and z in S)\n"
+                + "  and (some y: T | all z: S | some (T-y) and some z.r)\n"
                 + "}\n"
                 + "pred scopedTemporal {\n"
                 + "  all a: S | some (S-a)\n"

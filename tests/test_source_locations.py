@@ -188,6 +188,31 @@ class SourceLocationTests(unittest.TestCase):
             self.assertEqual(operation["canonicalLocation"]["status"], "located")
             self.assertNotIn("replacementOperator", operation)
 
+    def test_wide_dependent_multiplicity_edit_locates_its_original_declaration(self):
+        # The v3.5 Fast route identifies each owner through its predecessor.
+        # v3 paid two extra matrix edits when only this declaration changed.
+        def body(names, last_cardinality):
+            cards = ['set', 'lone', 'set', 'lone', 'set', 'lone', last_cardinality]
+            domains = ['A'] + [name + '.r' for name in names[:-1]]
+            bindings = ', '.join(f'{name}: {card} {domain}'
+                                 for name, card, domain in zip(names, cards, domains))
+            uses = ' and '.join(f'{current}.s = {previous}'
+                                for current, previous in zip(names[1:], names))
+            return f'all {bindings} | {uses}'
+
+        result, source = self.compare(body(list('abcdefg'), 'set'),
+                                      body([f'PRIVATE_{i}' for i in range(7)], 'lone'),
+                                      environment='module dependent\nsig A { r,s: set A }\n')
+        self.assertEqual(result['breakdown'], {'quantifier': 1, 'matrix': 0, 'temporal': 0})
+        operation, = result['operations']
+        self.assertEqual((operation['component'], operation['kind']), ('quantifier', 'modify'))
+        self.assertEqual(self.snippets(operation, source), ['g: set f.r'])
+        span, = operation['canonicalLocation']['ranges']
+        canonical = result['canonicalForm'][span['formIndex']]
+        self.assertEqual(utf16_slice(canonical, span['start'], span['end']), 'ALL g : A')
+        self.assertEqual(operation['sourceTerm'], 'all g : set A')
+        self.assertNotIn('PRIVATE_', json.dumps(result))
+
     def test_identical_shadowed_binding_headers_select_inner_quantifier(self):
         operation, source = self.only_operation(
                 "all x: A | some x.r and (all x: A | lone x.r)",

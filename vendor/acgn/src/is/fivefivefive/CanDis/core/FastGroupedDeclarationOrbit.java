@@ -1,5 +1,7 @@
 package is.fivefivefive.CanDis.core;
 
+import is.fivefivefive.CanDis.WorkBudget;
+
 import java.util.*;
 import is.fivefivefive.CanDis.theory.*;
 
@@ -28,8 +30,8 @@ final class FastGroupedDeclarationOrbit {
     static List<int[]> orders(NormalForm source,NormalForm comparison,List<QuantiVar> order) {
         var result=new ArrayList<int[]>();result.add(identity(order.size()));
         if(order.size()>MAX_BINDINGS
-                || !FastPaidDeclarationAlignment.supports(List.of(source))
-                || !FastPaidDeclarationAlignment.supports(List.of(comparison))) return List.copyOf(result);
+                || !FastPaidDeclarationAlignment.supportsPrefixScope(source)
+                || !FastPaidDeclarationAlignment.supportsPrefixScope(comparison)) return List.copyOf(result);
         require(source.getCertificationMatrixEGraph()==comparison.getCertificationMatrixEGraph(),"Foreign grouped source ledger");
         var original=source.getMatrixQuantiVars();var current=comparison.getMatrixQuantiVars();
         require(original.size()==current.size()&&order.size()==original.size(),"Grouped occurrence coverage");
@@ -91,10 +93,16 @@ final class FastGroupedDeclarationOrbit {
         var seen = new HashSet<List<Integer>>();
         for (var order : generators) seen.add(Arrays.stream(order).boxed().toList());
         for (int index = 0; index < result.size(); index++) for (var generator : generators) {
+            WorkBudget.charge(1L + generator.length);
             var order = result.get(index);
             var composed = new int[order.length];
             for (int i = 0; i < order.length; i++) composed[i] = generator[order[i]];
-            if (seen.add(Arrays.stream(composed).boxed().toList())) result.add(composed);
+            var key = Arrays.stream(composed).boxed().toList();
+            if (!seen.contains(key)) {
+                WorkBudget.allocate(1L + composed.length);
+                seen.add(key);
+                result.add(composed);
+            }
         }
         return List.copyOf(result);
     }
@@ -114,6 +122,80 @@ final class FastGroupedDeclarationOrbit {
                 a.size(),b.size(),pairs,charged,(i,j)->hasSwap(left,i,j),(i,j)->hasSwap(right,i,j));
         return left.stream().filter(p->{for(int i=0;i<p.length;i++)if(fixed[i]&&p[i]!=i)return false;return true;}).toList();
     }
+    record PairedOrder(int[] source, int[] target) {}
+
+    /** The edit DP can sort by type. Visit survivors in original occurrence order, trying
+     * identity first, then increasing original indices. Keep every admitted permutation. */
+    static List<PairedOrder> pairedOrders(List<QuantiVar> source, List<QuantiVar> target,
+            List<QuantiVar> sourceOccurrences, List<QuantiVar> targetOccurrences,
+            Map<String, String> links, List<int[]> left, List<int[]> right, Budget budget) {
+        var pairs = new ArrayList<PairedOrder>();
+        for (int[] p : left) for (int[] q : right) {
+            budget.spend();
+            WorkBudget.allocate(1);
+            pairs.add(new PairedOrder(p, q));
+        }
+        if (pairs.size() < 2) return pairs;
+        var targetPositions = new HashMap<String, Integer>();
+        for (int j = 0; j < target.size(); j++) targetPositions.put(target.get(j).getName(), j);
+        int[] positions = new int[source.size()];
+        Arrays.fill(positions, -1);
+        for (int i = 0; i < source.size(); i++) {
+            String name = links.get(source.get(i).getName());
+            if (name != null) positions[i] = targetPositions.get(name);
+        }
+        var sourceOrder = new CoordinateOrder(source, sourceOccurrences);
+        var targetOrder = new CoordinateOrder(target, targetOccurrences);
+        pairs.sort((a, b) -> {
+            WorkBudget.charge(1L + source.size() + target.size());
+            for (int i : sourceOrder.canonicalAtOriginal) {
+                int j = positions[i];
+                if (j < 0) continue;
+                int order = sourceOrder.comparePosition(a.source(), b.source(), i);
+                if (order == 0) order = targetOrder.comparePosition(a.target(), b.target(), j);
+                if (order != 0) return order;
+            }
+            int order = sourceOrder.compareCompletion(a.source(), b.source());
+            return order == 0 ? targetOrder.compareCompletion(a.target(), b.target()) : order;
+        });
+        return pairs;
+    }
+
+    private static final class CoordinateOrder {
+        private final int[] originalAtCanonical;
+        private final int[] canonicalAtOriginal;
+
+        CoordinateOrder(List<QuantiVar> canonical, List<QuantiVar> original) {
+            require(canonical.size() == original.size(), "Declaration occurrence count");
+            var ordinal = new IdentityHashMap<QuantiVar,Integer>();
+            for (int i = 0; i < original.size(); i++)
+                require(ordinal.put(original.get(i), i) == null, "Duplicate original occurrence");
+            originalAtCanonical = new int[canonical.size()];
+            canonicalAtOriginal = new int[canonical.size()];
+            for (int i = 0; i < canonical.size(); i++) {
+                var slot = ordinal.remove(canonical.get(i));
+                require(slot != null, "Foreign or duplicate canonical occurrence");
+                originalAtCanonical[i] = slot;
+                canonicalAtOriginal[slot] = i;
+            }
+        }
+
+        int comparePosition(int[] a, int[] b, int i) {
+            return Integer.compare(a[i] == i ? -1 : originalAtCanonical[a[i]],
+                    b[i] == i ? -1 : originalAtCanonical[b[i]]);
+        }
+
+        int compareCompletion(int[] a, int[] b) {
+            for (int i : canonicalAtOriginal)
+                if ((a[i] == i) != (b[i] == i)) return a[i] == i ? -1 : 1;
+            for (int i : canonicalAtOriginal) {
+                int order = Integer.compare(originalAtCanonical[a[i]], originalAtCanonical[b[i]]);
+                if (order != 0) return order;
+            }
+            return 0;
+        }
+    }
+
     private static boolean hasSwap(List<int[]> orders,int a,int b) {
         for(var p:orders) {
             boolean same=true;
@@ -140,8 +222,9 @@ final class FastGroupedDeclarationOrbit {
         return result;
     }
     private static boolean samePayload(QuantiVar a,QuantiVar b) {
-        return a.getQuantifier()==b.getQuantifier()&&Objects.equals(a.getTypeName(),b.getTypeName())
-                &&a.getCardinality()==b.getCardinality()&&a.getDisjointnessClass()==b.getDisjointnessClass()
+        return a.getCardinality()==QuantiVar.Cardinality.ONE && b.getCardinality()==QuantiVar.Cardinality.ONE
+                &&a.getQuantifier()==b.getQuantifier()&&Objects.equals(a.getTypeName(),b.getTypeName())
+                &&a.getDisjointnessClass()==b.getDisjointnessClass()
                 &&(a.getDisjointnessClass()==0||a.getBindingPath().equals(b.getBindingPath()));
     }
     private static boolean sameBlock(List<QuantiVar> order,int i,int j) {

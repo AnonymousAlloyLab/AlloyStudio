@@ -36,11 +36,11 @@ public final class RetainedTupleCallReplayTest {
     private static void shorter(Pair p,JSONObject cert){
         var a=NestedPaidDeclarationReplayTest.checkedProjection(p.a,p.b);var b=NestedPaidDeclarationReplayTest.checkedProjection(p.b,p.a);
         var phase=cert.getJSONArray("phases").getJSONObject(0);var map=mapping(phase.getJSONArray("alphaMapping"));
-        check(QuotientRepairDistance.verifyFixedMatrixReplay(a,b,map,map,phase.getJSONObject("receipt"))==49,"shorter selected matrix49 independently replayed");
+        check(QuotientRepairDistance.verifyFixedMatrixReplay(a,b,map,map,phase.getJSONObject("receipt"))==55,"v42 selected matrix cost 55 independently replayed");
         var an=p.a.normalizedForms().get(0).getMatrixQuantiVars().stream().map(QuantiVar::getName).toList();var bn=p.b.normalizedForms().get(0).getMatrixQuantiVars().stream().map(QuantiVar::getName).toList();var links=new TreeMap<String,String>();for(int i=0;i<map.length;i++)if(map[i]>=0)links.put(an.get(i),bn.get(map[i]));
         var r=cert.getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(1).getJSONObject("receipt");
         var aa=NestedPaidDeclarationReplayTest.atoms(a.phases().get(0),r.getJSONArray("source"));var bb=NestedPaidDeclarationReplayTest.atoms(b.phases().get(0),r.getJSONArray("target"));
-        check(new DeclarationMatrixLink(orderedNames(r.getJSONArray("source"),an),orderedNames(r.getJSONArray("target"),bn),links,Set.copyOf(an),Set.copyOf(bn)).verify(aa,bb,r)==2,"sorted actions linked through original ordinals, disjoint updates2");
+        check(new DeclarationMatrixLink(orderedNames(r.getJSONArray("source"),an),orderedNames(r.getJSONArray("target"),bn),links,Set.copyOf(an),Set.copyOf(bn)).verify(aa,bb,r)==3,"one insertion and two updates linked through the original ordinals");
         reject(()->new DeclarationMatrixLink(an,bn,links,Set.copyOf(an),Set.copyOf(bn)).verify(aa,bb,r),"source-order substitution cannot masquerade as action order");
     }
     private static void traceLinks(JSONObject e){
@@ -87,14 +87,14 @@ public final class RetainedTupleCallReplayTest {
     private static JSONObject family(Path out)throws Exception {
         Files.createDirectories(out);var cases=new JSONArray();
         var original=Path.of("classified-data/coursesOld/both/7XiqRnyXeoftBf2No_inv15.als").toAbsolutePath();var text=Files.readString(original);
-        addCase(cases,"7Xiq",original,"inv15","inv15c",51);
+        addCase(cases,"7Xiq",original,"inv15","inv15c",58);
         check(cases.getJSONObject(0).getString("sha256").equals("a3e225e8d7aefd4b807217e9c2cf7ab67a844d2fafcaa389dcc8a52bc18f8b7e"),"actual original incident");
         for(var variant:List.of(new String[]{"nested",text.replace("some g1,g2 : Grade |","some g1 : Grade | some g2 : Grade |")},new String[]{"nexts",text.replace("prevs[g2]","nexts[g2]")})){
             check(!variant[1].equals(text),"actual structural variant");var file=out.resolve(variant[0]+".als");Files.writeString(file,variant[1],StandardOpenOption.CREATE_NEW);addCase(cases,variant[0],file,"inv15","inv15c",null);
         }
         String body="all x:A | some x.r implies (some y,z:B | y in prevs[z])";
         var identical=out.resolve("identical.als");Files.writeString(identical,"open util/ordering[B]\nsig A {r:set A}\nsig B {}\npred a {"+body+"}\npred b {"+body+"}\n",StandardOpenOption.CREATE_NEW);addCase(cases,"identical",identical,"a","b",0);
-        for(var row:List.of(new String[]{"coursesOld/both/2EKgnipH28DLyp8uK_inv13","inv13","15"},new String[]{"coursesOld/both/3mNrsLxL8mPXSK6gH_inv13","inv13","14"},new String[]{"coursesNew/correct/wnqMPtpNxnPYzru3g_inv14","inv14","16"},new String[]{"coursesNew/both/LJrfWwJdKiTdyytci_inv14","inv14","26"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_fol/both/SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","49"},new String[]{"coursesNew/both/5vxYh7NCpEPMmC47p_inv14","inv14","46"}))addCase(cases,row[0],Path.of("classified-data",row[0]+".als").toAbsolutePath(),row[1],row[1]+"c",Integer.parseInt(row[2]));
+        for(var row:List.of(new String[]{"coursesOld/both/2EKgnipH28DLyp8uK_inv13","inv13","15"},new String[]{"coursesOld/both/3mNrsLxL8mPXSK6gH_inv13","inv13","14"},new String[]{"coursesNew/correct/wnqMPtpNxnPYzru3g_inv14","inv14","16"},new String[]{"coursesNew/both/LJrfWwJdKiTdyytci_inv14","inv14","26"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_fol/both/SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","35"},new String[]{"coursesNew/both/5vxYh7NCpEPMmC47p_inv14","inv14","46"}))addCase(cases,row[0],Path.of("classified-data",row[0]+".als").toAbsolutePath(),row[1],row[1]+"c",Integer.parseInt(row[2]));
         return new JSONObject().put("cases",cases);
     }
     private static void addCase(JSONArray cases,String id,Path source,String left,String right,Integer expected)throws Exception {

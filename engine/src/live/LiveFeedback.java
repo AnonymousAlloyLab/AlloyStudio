@@ -15,6 +15,7 @@ import is.fivefivefive.CanDis.LearnerStructure;
 import is.fivefivefive.CanDis.WorkBudget;
 import is.fivefivefive.CanDis.core.CanonicalDistance;
 import is.fivefivefive.CanDis.metric.TraceResources;
+import is.fivefivefive.CanDis.theory.CanonicalizationDomainException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -347,6 +348,7 @@ public final class LiveFeedback {
         java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (int depth = 0; error != null && depth < 64 && seen.add(error); depth++, error = error.getCause()) {
             if (error instanceof TraceResources.Exhausted) return true;
+            if (error instanceof CanonicalizationDomainException domain) return domain.isResourceLimit();
             String message = error.getMessage();
             if (error instanceof IllegalStateException && message != null && (
                     message.matches("[A-Z][A-Z0-9_]*_BUDGET")

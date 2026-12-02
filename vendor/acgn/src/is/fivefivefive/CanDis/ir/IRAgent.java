@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import is.fivefivefive.ACGN.alloy.Symbol;
 import is.fivefivefive.ACGN.alloy.CallSymbol;
+import is.fivefivefive.ACGN.alloy.FieldRelation;
 import is.fivefivefive.ACGN.alloy.ConstSymbol;
 import is.fivefivefive.ACGN.alloy.ExactAlloyType;
 import is.fivefivefive.ACGN.alloy.SigSymbol;
@@ -529,6 +530,8 @@ public class IRAgent {
         }
         attachSourceMetadata(current, node, exactType);
         current.setSourceOrigin(node.getSourceOrigin(graph, tov));
+        var origin = node.parsedBindingVisit(graph, tov);
+        if (origin != null) current.attachParsedBinding(new BindingOrigin(current, origin));
 
         if (opcode == Opcode.LET && (downlinks == null || downlinks.isEmpty())) {
             EGraphNode replacement = letBindings.get(node);
@@ -880,6 +883,36 @@ public class IRAgent {
         return -1;
     }
 
+    public static final class BindingOrigin {
+        private final EGraphNode recipient;
+        private final is.fivefivefive.ACGN.visitor.MASGVisitor.BindingVisit visit;
+        private BindingOrigin(EGraphNode recipient, is.fivefivefive.ACGN.visitor.MASGVisitor.BindingVisit visit) {
+            this.recipient = recipient;
+            this.visit = visit;
+        }
+        public is.fivefivefive.ACGN.visitor.MASGVisitor.BindingVisit checked(EGraphNode node) {
+            if (recipient != node) throw new IllegalArgumentException("Wrong binding occurrence recipient");
+            return visit;
+        }
+    }
+
+    public static final class EndpointOccurrence {
+        private final EGraphNode node;
+        private final CallSymbol source;
+        private EndpointOccurrence(EGraphNode node, CallSymbol source) { this.node = node; this.source = source; }
+        public EGraphNode node() { return node; }
+        public CallSymbol source() { return source; }
+    }
+
+    /** The identity of the original graph vertex distinguishes a field from a shadowing variable. */
+    public static final class FieldOccurrence {
+        private final EGraphNode node;
+        private final FieldRelation field;
+        private FieldOccurrence(EGraphNode node, FieldRelation field) { this.node = node; this.field = field; }
+        public EGraphNode node() { return node; }
+        public FieldRelation field() { return field; }
+    }
+
     private void attachSourceMetadata(
             EGraphNode eGraphNode,
             AugmentedNode sourceNode,
@@ -912,6 +945,9 @@ public class IRAgent {
         }
         eGraphNode.setSourceType(symbol.getType());
         eGraphNode.setExactAlloyType(exactType);
+        if (symbol instanceof FieldRelation field) eGraphNode.attachFieldOccurrence(new FieldOccurrence(eGraphNode, field));
+        if (symbol instanceof CallSymbol call && call.endpointPredicate() != null)
+            eGraphNode.attachEndpointCall(new EndpointOccurrence(eGraphNode, call));
         if (eGraphNode.getOpcode() == Opcode.VARIABLE) {
             if (symbol instanceof VarSymbol) {
                 String lexicalIdentity = ((VarSymbol) symbol).getHashName();

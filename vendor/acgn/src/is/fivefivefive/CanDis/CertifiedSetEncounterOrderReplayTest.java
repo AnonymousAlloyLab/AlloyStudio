@@ -47,7 +47,7 @@ public final class CertifiedSetEncounterOrderReplayTest {
         var source=source(pair.a);var or=source.getMatrixEGraph().getChildren().get(0);var partition=evidence.certifiedSetOperandPartitions().get(or);
         check(or.getOpcode()==EGraphNode.Opcode.OR&&partition!=null,"actual source-linked Set partition");
         check(signatureTails(or).equals(List.of("Student","Teacher","Student","Teacher")),"shared normalized encounter order including duplicate occurrences");
-        check(partition.inputFibers(or).equals(List.of(List.of(1,3),List.of(0,2))),"unchanged certified trace order is the original divergence");
+        check(partition.inputFibers(or).equals(List.of(List.of(0,2),List.of(1,3))),"certificate orders duplicate fibers by first source occurrence");
         var c=containers(evidence);var ordered=fibers(c,or,ContainerKind.SET);
         check(ordered.equals(List.of(List.of(0,2),List.of(1,3))),"whole source-linked fibers re-enumerated before metric");
         check(new HashSet<>(ordered).equals(new HashSet<>(partition.inputFibers(or)))&&ordered.size()==partition.inputFibers(or).size(),"same actual partition, no dropped premise or replacement representative");
@@ -60,14 +60,14 @@ public final class CertifiedSetEncounterOrderReplayTest {
         reject(()->partition.inputFibers(source(foreign.a).getMatrixEGraph().getChildren().get(0)),"same spelling foreign parser/occurrence cannot use partition");
         reject(()->RepairProjection.project(evidence,foreign.a.normalizedForms()),"foreign original source ledger");
         reject(()->evidence.semanticArtifact().withFlatConstructions(List.of()),"missing original flat proof premise");
-        check(partition.inputFibers(or).equals(List.of(List.of(1,3),List.of(0,2))),"projection did not mutate certificate fibers");
+        check(partition.inputFibers(or).equals(List.of(List.of(0,2),List.of(1,3))),"projection did not mutate certificate fibers");
         for(int direction=0;direction<2;direction++){
             var p=direction==0?pair:pair.reverse();var result=NativeOperationComparison.compare(p.a,p.b,p.ca,p.cb);var e=result.evidence();
             Files.writeString(out.resolve("after-"+direction+".json"),e.toString(2),StandardOpenOption.CREATE_NEW);
             check(result.status()==NativeOperationComparison.Status.MATCHED,"ordered native actions: "+e.opt("firstDifference"));
             check(result.bindScanCosts(new int[]{7,0,1,6},new int[]{7,0,1,6}).status()==NativeOperationComparison.Status.MATCHED,"own native costs unchanged, exact scan linkage");
             check(e.getBoolean("sourceCertificatesChecked")&&e.getBoolean("endpointCorrespondenceChecked")&&e.getBoolean("fixedChoiceReplaysChecked"),"actual source/typed premises and separate fixed replays");
-            check(e.getInt("fastActionCount")==7&&e.getInt("certifiedActionCount")==7&&e.getJSONArray("fastActions").similar(e.getJSONArray("certifiedActions")),"seven actual ordered actions including zeros and declaration edit");
+            check(e.getInt("fastActionCount")==8&&e.getInt("certifiedActionCount")==8&&e.getJSONArray("fastActions").similar(e.getJSONArray("certifiedActions")),"eight actual ordered actions including zeros and declaration edit");
             var report=e.getJSONObject("diagnostic");check(NativeOperationComparison.compareCaptured(p.a,p.b,report).status()==NativeOperationComparison.Status.MATCHED,"independent captured replay");
             if(args.length==2){var old=new JSONObject(Files.readString(Path.of(args[1]).resolve("before-"+direction+".json"))).getJSONObject("native");
                 check(old.getJSONObject("diagnostic").getJSONObject("fast").similar(report.getJSONObject("fast")),"Fast native receipt entirely unchanged");
@@ -86,7 +86,7 @@ public final class CertifiedSetEncounterOrderReplayTest {
             var r=NativeOperationComparison.compare(q.a,q.b,q.ca,q.cb);check(r.status()==NativeOperationComparison.Status.MATCHED,"reduced same general Set enumeration "+lhs);
             check(r.bindScanCosts(new int[]{7,0,1,6},new int[]{7,0,1,6}).status()==NativeOperationComparison.Status.MATCHED,"reduced original cost7");}}
         var controls=new JSONArray();
-        for(var row:List.of(new String[]{"p3hJuKvQ3SpwKDZHa_inv12","inv12","26"},new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","20"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","49"},new String[]{"85tWoTeBhoEDhCKmw_inv14","inv14","37"},new String[]{"Wq9Au27ys6iRip6CD_inv14","inv14","36"},new String[]{"ft2Q8x9bQa59gFBR4_inv14","inv14","17"},new String[]{"hJWX73Rdw3RziF3uu_inv14","inv14","17"})){
+        for(var row:List.of(new String[]{"p3hJuKvQ3SpwKDZHa_inv12","inv12","26"},new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","22"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","35"},new String[]{"85tWoTeBhoEDhCKmw_inv14","inv14","39"},new String[]{"Wq9Au27ys6iRip6CD_inv14","inv14","35"},new String[]{"ft2Q8x9bQa59gFBR4_inv14","inv14","17"},new String[]{"hJWX73Rdw3RziF3uu_inv14","inv14","17"})){
             var p=prepare(Files.readString(Path.of("classified-data",row[0].startsWith("xJnit")?"coursesOld":"classroom_fol","both",row[0]+".als")),row[1],row[1]+"c");
             for(var q:List.of(p,p.reverse())){var report=DistanceReplayDiagnostics.capture(q.a,q.b,q.ca,q.cb);for(String arm:List.of("fast","certified"))check(report.getJSONObject(arm).getInt("distance")==Integer.parseInt(row[2])&&report.getJSONObject(arm).getJSONObject("declarationSlice").getBoolean("selectedMatrixDeclarationLinksChecked"),"prior native cost/joint link "+row[0]);
                 var comparison=NativeOperationComparison.compare(q.a,q.b,q.ca,q.cb);if(row[0].startsWith("p3h"))check(comparison.status()==NativeOperationComparison.Status.MATCHED
@@ -95,6 +95,6 @@ public final class CertifiedSetEncounterOrderReplayTest {
             controls.put(new JSONObject().put("source",row[0]).put("distance",Integer.parseInt(row[2])));
         }
         Files.writeString(out.resolve("checks.json"),new JSONObject().put("checks",checks).put("controls",controls).put("certificationStatus","BLOCKED").toString(2),StandardOpenOption.CREATE_NEW);
-        System.out.println("CertifiedSetEncounterOrderReplayTest: "+checks+" checks passed; native7/actions7 both directions, unchanged Fast receipts");
+        System.out.println("CertifiedSetEncounterOrderReplayTest: "+checks+" checks passed; native7/actions8 both directions, unchanged Fast receipts");
     }
 }

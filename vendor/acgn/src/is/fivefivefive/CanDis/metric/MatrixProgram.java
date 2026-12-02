@@ -66,7 +66,7 @@ final class MatrixProgram {
                 }
                 cost = Math.addExact(cost, DeclarationReplay.integer(op, "cost"));
             } catch (RuntimeException failure) {
-                throw new IllegalArgumentException("MATRIX_PROGRAM operation " + i + ": " + failure.getMessage(), failure);
+                throw new ReplayValidationException("MATRIX_PROGRAM operation " + i + ": " + failure.getMessage(), failure);
             }
         }
         require(remaining.isEmpty(), "unconsumed source");
@@ -173,6 +173,6 @@ final class MatrixProgram {
     }
 
     private static void require(boolean condition, String message) {
-        if (!condition) throw new IllegalArgumentException("MATRIX_PROGRAM: " + message);
+        if (!condition) throw new ReplayValidationException("MATRIX_PROGRAM: " + message);
     }
 }

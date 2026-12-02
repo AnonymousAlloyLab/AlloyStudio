@@ -6,12 +6,12 @@ operations, the learner's canonical form, saved drafts, and configurable AI guid
 
 **Development backend update**
 
-This checkout uses ACGN / CanDis v3. Canonical remains the default, and the
-Zhang–Shasha mode excludes decorative `Body` and `NOOP` nodes from its AST.
-The [v0.0.9-alpha.1.r notes](docs/releases/v0.0.9-alpha.1.r.md) and
-[November 9 rebase record](docs/acgn-rebase-20261109.md) describe the prior
-backend, paper figure and corpus reruns. Historical measurements and formal
-evidence remain tied to their recorded revisions.
+This checkout uses ACGN / CanDis v3.5. Canonical is the default distance.
+The alternative Zhang–Shasha metric compares raw ASTs after removing decorative
+`Body` and `NOOP` nodes. See the [v0.0.10-alpha release notes](docs/releases/v0.0.10-alpha.md)
+for the backend revision, integration checks and upgrade instructions.
+The [previous rebase record](docs/acgn-rebase-20261109.md) identifies the revision
+used for the published portal comparison.
 
 **Previous maintenance release: [v0.0.9-alpha.1](docs/releases/v0.0.9-alpha.1.md).**
 
@@ -934,7 +934,7 @@ and execution time. For shared hosting, use a separately configured authenticate
 HTTPS reverse proxy; access control and multi-tenant deployment are outside this
 local portal's verification surface.
 
-The ACGN v3 tag resolves to `8770cb4b5f7133bad78058d9bc214f0ca36130d0`.
+The ACGN v3.5 tag resolves to `e618529d7105c8bc0af148062a0972f0f46931e6`.
 The [vendor snapshot](vendor/acgn/snapshot.json) records the delivered SHA-256
 hashes and local changes for source locators, canonical display, request budgets,
 and Alloy library calls. See the [vendored license](vendor/acgn/LICENSE).

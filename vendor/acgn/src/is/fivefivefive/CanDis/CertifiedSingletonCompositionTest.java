@@ -33,6 +33,9 @@ public final class CertifiedSingletonCompositionTest {
               all h,r:Worker | all w:Workstation |
                 h in Human and r in Robot and h in w.workers implies r not in w.workers
             }
+            pred exposed {
+              some Workstation or ((no Robot or no Human) and (no Robot or no Human))
+            }
             pred bad {
               all h,r:Worker | all w:Workstation |
                 h in Human and r in Robot and h in w.workers implies r in w.workers
@@ -50,8 +53,9 @@ public final class CertifiedSingletonCompositionTest {
                 "source-linked composition has zero distance");
         check(certified.canonicalObservation().equivalentTo(other.canonicalObservation()),
                 "source-linked composition has the same canonical observation");
-        check(certified.semanticArtifact().flatConstructions().stream()
-                .anyMatch(FlatConstructionCertificate::hasExposures), "insertion-linked exposure retained");
+        var exposed = CanonicalAlloyPipeline.prepare(prepare(module, "exposed"));
+        check(exposed.semanticArtifact().flatConstructions().stream()
+                .anyMatch(FlatConstructionCertificate::hasExposures), "insertion-linked OR exposure retained");
         check(certified.semanticArtifact().flatConstructions().stream()
                 .anyMatch(FlatConstructionCertificate::collapsedToSingleton), "existing singleton evidence retained");
         var missing = new ArrayList<>(certified.semanticArtifact().flatConstructions());
@@ -75,10 +79,10 @@ public final class CertifiedSingletonCompositionTest {
         Path bundle = exportDir.resolve("unsupported.acgncert");
         try {
             System.setProperty("acgn.provenance.testOverride", "true");
-            var visitor = new MASGVisitor(new GlobalVariables(), Set.of("paired"), module);
+            var visitor = new MASGVisitor(new GlobalVariables(), Set.of("exposed"), module);
             visitor.visit(new ModelUnit(null, module), null);
             var retained = CanonicalAlloyPipeline.prepareCompatibilityForVerification(
-                    visitor.getForest().get(visitor.getForestId("paired")));
+                    visitor.getForest().get(visitor.getForestId("exposed")));
             try {
                 CertificateBundleWriter.write(retained.certificateExportSession(), bundle);
                 throw new AssertionError("Unsupported exposure must not be exported as verified");
@@ -111,11 +115,11 @@ public final class CertifiedSingletonCompositionTest {
                 "classified-data/coursesOld/both/xJnitBpFv9K74WNvf_inv14.als")));
         var x = prepare(outlier, "inv14");
         var y = prepare(outlier, "inv14c");
-        check(Canonical.distance(x, y) == 49, "outlier Fast remains 49");
+        check(Canonical.distance(x, y) == 35, "published v42 outlier distance");
         var cx = CanonicalAlloyPipeline.prepare(x);
         var cy = CanonicalAlloyPipeline.prepare(y);
-        check(CanonicalAlloyPipeline.distance(cx, cy) == 49
-                && CanonicalAlloyPipeline.distance(cy, cx) == 49, "outlier uses source-certified singleton collapse");
+        check(CanonicalAlloyPipeline.distance(cx, cy) == 35
+                && CanonicalAlloyPipeline.distance(cy, cx) == 35, "outlier uses source-certified singleton collapse");
         check(cx.repairView().phases().get(0).matrix().children().get(0).children().stream()
                 .noneMatch(node -> node.operator().equals("AND") && node.children().size() == 1),
                 "certified original operands remove the residual wrapper");

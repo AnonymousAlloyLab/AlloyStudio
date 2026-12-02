@@ -189,7 +189,7 @@ public final class BoundVariableShorterReplayTest {
                     && f.getPhaseLocalBindingImports().isEmpty(),"single closed prefix ownership");
             var source=prepared.get(0).normalizedForms().get(0); var target=prepared.get(1).normalizedForms().get(0);
             check(source.getMatrixQuantiVars().stream().map(QuantiVar::getCarrierTypeName).toList()
-                    .equals(List.of("Person","Class","Group","Person")),"source typed original binder order");
+                    .equals(archived==null ? List.of("Person","Person") : List.of("Person","Class","Group","Person")),"source typed original binder order");
             check(target.getMatrixQuantiVars().stream().map(QuantiVar::getCarrierTypeName).toList()
                     .equals(List.of("Class","Person")),"target original binder order");
             var left=BoundVariableCostTest.comparison(a);
@@ -213,23 +213,26 @@ public final class BoundVariableShorterReplayTest {
                 }
                 check(unsupported==1,"one exact unsupported Student/Class zero edit");
             } else {
-                check(checker(mapping,true).verify(left,right,receipt)==18 && arm.getInt("distance")==20,
-                        "corrected native20 independently replayed");
-                check(report.getJSONObject("certified").getInt("distance")==20,"unchanged certified20");
+                check(checker(mapping,true).verify(left,right,receipt)==21 && arm.getInt("distance")==22,
+                        "native matrix21 and total22 independently replayed");
+                check(report.getJSONObject("certified").getInt("distance")==22,"certified22");
             }
             reject(()->checker(mapping,true).verify(right,left,receipt),"endpoint substitution");
             reject(()->checker(mapping,true).verify(left,right,new JSONObject(receipt.toString()).put("cost",0)),"cost substitution");
             reject(()->checker(Map.of("_q0","_q1","_q3","_q1"),true),"noninjective forged choice");
             var declarations=arm.getJSONObject("declarationSlice");
             var decl=declarations.getJSONArray("components").getJSONObject(0).getJSONObject("receipt");
-            check(DeclarationReplay.verify(declarations(a),declarations(b),decl)==2,"original declaration path cost2");
-            check(arm.getJSONObject("selectedPaidDeclarationCorrespondence").isEmpty(),"no paid diagonal licenses Student/Class edit");
+            check(DeclarationReplay.verify(declarations(a),declarations(b),decl)==(archived==null?1:2),"original declaration path replay");
+            var paid = arm.getJSONObject("selectedPaidDeclarationCorrespondence");
+            check(paid.similar(archived==null ? new JSONObject(Map.of("_q0","_q0")) : new JSONObject()),
+                    "the charged declaration diagonal has the selected original endpoints");
             for(Object item:decl.getJSONArray("operations")) {
                 var op=(JSONObject)item;
                 if(op.getString("kind").equals("keep")) {
                     String x=new JSONArray(op.getJSONObject("source").getString("admission")).getString(0);
                     String y=new JSONArray(op.getJSONObject("target").getString("admission")).getString(0);
-                    check(!x.equals(y),"zero diagonal never supports q0/q0 fallback");
+                    if (archived==null) check(x.equals("_q1") && y.equals("_q1"),"the zero diagonal preserves the selected Person binder");
+                    else check(!x.equals(y),"historical zero diagonal never supports q0/q0 fallback");
                 }
             }
             var corrupt=new JSONObject(decl.toString());
@@ -244,7 +247,7 @@ public final class BoundVariableShorterReplayTest {
                     "full alignment stays BLOCKED");
         }
         System.out.println("BoundVariableShorterReplayTest: "+checks+" checks passed; "+
-                (archived==null?"native20 replayed both directions":"retired shorter19 REJECTED")+"; full alignment BLOCKED");
+                (archived==null?"native22 replayed both directions":"retired shorter19 REJECTED")+"; full alignment BLOCKED");
     }
 }
 

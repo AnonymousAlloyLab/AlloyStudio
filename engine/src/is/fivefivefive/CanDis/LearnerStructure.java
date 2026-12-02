@@ -8,7 +8,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -63,10 +62,9 @@ public final class LearnerStructure {
                 List<QuantiVar> bindings = form.getMatrixQuantiVars();
                 if (bindings.size() > MAX_BINDINGS) throw new Limit("node_limit");
                 index.phase(phase, bindings.size());
-                @SuppressWarnings("unchecked") List<QuantiVar> ordered =
-                        (List<QuantiVar>) Pinned.BINDING_ORDER.invoke(null, bindings);
-                for (int binding = 0; binding < ordered.size(); binding++) {
-                    QuantiVar variable = ordered.get(binding);
+                List<Integer> slots = CanonicalDistance.diagnosticDeclarationOrder(form);
+                for (int binding = 0; binding < slots.size(); binding++) {
+                    QuantiVar variable = bindings.get(slots.get(binding));
                     String op = variable.getQuantifier().name().toLowerCase(Locale.ROOT);
                     index.add(variable, address(phase, binding, List.of()), "BINDING",
                             QUANTIFIERS.contains(op) ? op : null, 0);
@@ -218,17 +216,9 @@ public final class LearnerStructure {
         static final Class<?> TEMPORAL_TREE = TREE.getType();
         static final Field LABEL = field(TEMPORAL_TREE, "label");
         static final Field CHILDREN = field(TEMPORAL_TREE, "children");
-        static final Method BINDING_ORDER = bindingOrder();
         private static Field field(Class<?> type, String name) {
             try { Field value = type.getDeclaredField(name); value.setAccessible(true); return value; }
             catch (ReflectiveOperationException error) { throw new IllegalStateException("Pinned learner structure unavailable"); }
-        }
-        private static Method bindingOrder() {
-            try {
-                Method method = CanonicalDistance.class.getDeclaredMethod("canonicalQuantifierOrder", List.class);
-                method.setAccessible(true);
-                return method;
-            } catch (ReflectiveOperationException error) { throw new IllegalStateException("Pinned learner bindings unavailable"); }
         }
     }
 }

@@ -8,7 +8,7 @@ import java.util.stream.IntStream;
 import is.fivefivefive.CanDis.WorkBudget;
 import is.fivefivefive.CanDis.metric.TraceResources;
 
-/** Request budget controls at the v3 orbit, SET equality and JOIN boundaries. */
+/** Request budget controls at the orbit, SET equality, local rewrite and JOIN boundaries. */
 public final class V3WorkBudgetTest {
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -65,6 +65,15 @@ public final class V3WorkBudgetTest {
     }
 
     public static void main(String[] args) {
+        // v3.5 enumerates a list of paired orders before sorting. A single
+        // pair must be refused before it is retained if the allocation cap is zero.
+        var identity = List.of(new int[0]);
+        Runnable pair = () -> check(FastGroupedDeclarationOrbit.pairedOrders(List.of(), List.of(),
+                List.of(), List.of(), Map.of(), identity, identity, new FastGroupedDeclarationOrbit.Budget()).size() == 1,
+                "Single paired presentation changed");
+        refuse(100, 0, pair);
+        pair.run();
+        refuse(0, 100, () -> LocalQuantifierRules.normalize(null));
         joinFuel();
         refuse(0, 100, () -> FastSetDedup.sameModuloOrbit(null, null, Map.of(), new int[]{1}));
         refuse(0, 100, () -> enumerate(2));

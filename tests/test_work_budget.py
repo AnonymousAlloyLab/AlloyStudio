@@ -177,8 +177,9 @@ class WorkBudgetTests(unittest.TestCase):
         limited = pool.evaluate('feedback', catalogue_request('socialMedia-inv4', 19, 'canonical'), 30)
         elapsed = time.monotonic() - started
         if limited['status'] == 'ok':
-            self.assertEqual(limited['distance'], 252)
-            self.assertEqual(sum(op['cost'] for op in limited['operations']), 252)
+            # Ranking these same 338 references with unmodified ACGN v3.5 gives 171.
+            self.assertEqual(limited['distance'], 171)
+            self.assertEqual(sum(op['cost'] for op in limited['operations']), limited['distance'])
             self.assertTrue(limited['trace']['matrixReplayVerified'])
             self.assertFalse(limited['trace']['hasAggregates'])
             self.assertTrue(limited['comparison']['complete'])

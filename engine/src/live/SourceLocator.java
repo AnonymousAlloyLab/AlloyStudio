@@ -29,6 +29,7 @@ final class SourceLocator {
     private final Map<List<String>, List<Range>> expressions = new LinkedHashMap<>();
     private final Map<List<String>, List<Range>> bindings = new LinkedHashMap<>();
     private final Map<Range, Range> bindingHeaders = new LinkedHashMap<>();
+    private final Map<Range, Map<String, Range>> declarationsByHeader = new LinkedHashMap<>();
     private Range body;
     private String filename;
 
@@ -126,7 +127,17 @@ final class SourceLocator {
                     }
                 }
             }
-            return insideBody(header) ? selected(header, false, true) : null;
+            if (!insideBody(header)) return null;
+            Map<String, Range> declarations = declarationsByHeader.get(header);
+            if (declarations == null) return selected(header, false, true);
+            Range declaration = null;
+            for (String name : binding.getOriginalNames()) {
+                Range candidate = declarations.get(name);
+                if (candidate == null || declaration != null && !declaration.equals(candidate))
+                    return selected(header, false, false);
+                declaration = candidate;
+            }
+            return declaration == null ? selected(header, false, false) : selected(declaration, false, true);
         }
         if (!component.equals("matrix")) return null;
         EGraphNode node = LiveTrace.learnerNode(learner, path);
@@ -193,6 +204,8 @@ final class SourceLocator {
         Range header = new Range(operator.start, end);
         Range original = range(quantifier.span());
         if (original != null) bindingHeaders.put(original, header);
+        Map<String, Range> individual = quantifier.decls.size() > 1 ? new LinkedHashMap<>() : null;
+        if (individual != null) declarationsByHeader.put(header, individual);
         for (Decl declaration : quantifier.decls) {
             Range bound = range(declaration.expr.span());
             if (!insideBody(bound)) continue;
@@ -210,6 +223,7 @@ final class SourceLocator {
             }
             boolean explicitCardinality = boundTokens.get(0).equals(cardinality);
             for (ExprHasName name : declaration.names) {
+                if (individual != null) individual.put(name.label, range(declaration.span()));
                 String term = quantifier.op.name().toLowerCase(Locale.ROOT)
                         + (declaration.disjoint != null ? " disj " : " ") + name.label
                         + " : " + (explicitCardinality ? "" : cardinality + " ") + slice(bound);

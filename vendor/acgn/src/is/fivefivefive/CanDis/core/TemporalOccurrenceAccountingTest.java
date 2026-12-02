@@ -60,41 +60,45 @@ public final class TemporalOccurrenceAccountingTest {
             JSONObject report=DistanceReplayDiagnostics.capture(reverse?b.prepared:a.prepared,reverse?a.prepared:b.prepared);
             for(String arm:List.of("fast","certified")) {
                 var r=report.getJSONObject(arm);
-                check(r.getInt("distance")==21 && r.getInt("temporalDistance")==1
-                        && r.getInt("quantifierDistance")==0 && r.getInt("matrixDistance")==20,"21=[1,0,20] "+arm);
+                check(r.getInt("distance")==30 && r.getInt("temporalDistance")==1
+                        && r.getInt("quantifierDistance")==0 && r.getInt("matrixDistance")==29,"30=[1,0,29] "+arm);
                 check(r.getBoolean("numericalCostCoverage") && !r.getBoolean("complete"),"native only replay");
             }
         }
-        check(a.forms.size()==3 && a.view.phases().size()==3,"no source phase removed");
-        var sourceRefs=refs(a.forms.get(1));
+        check(a.forms.size()==2 && a.view.phases().size()==2 && refs(a.forms.get(1)).isEmpty()
+                && count(a.view.temporalRoot(),"AFTER")==0,"v42 has no separate AFTER phase on inv18");
+        var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,"""
+                var sig File { var link: set File }
+                var sig Protected, Trash in File {}
+                pred shared { always all p:Protected | (some p.link iff after p in Trash) and (some p.link iff eventually p in Trash) }
+                pred binary { always all p:Protected | (p in File iff ((p in Trash) releases (p in Protected))) }
+                pred separate { always all p:Protected | (some p.link iff eventually p in Trash) and (p in Trash iff eventually p in Trash) }
+                pred differentOp { always all p:Protected | (always p in Trash) and (eventually p in Trash) }
+                pred differentOpIff { always all p:Protected | (some p.link iff eventually p in Trash) and (p in Trash iff always p in Trash) }
+                pred differentOwner { (after all p:Protected | (p in File iff eventually p in Trash))
+                    and (always all q:Protected | (q in File iff eventually q in Trash)) }
+                pred scoped { always ((all p:Protected | p in File iff eventually p in Trash)
+                    and (all q:Protected | q in File iff eventually q in Protected)) }
+                """);
+        var shared=prepare(module,"shared");
+        check(shared.forms.size()==3 && shared.view.phases().size()==3,"no source phase removed");
+        var sourceRefs=refs(shared.forms.get(1));
         check(sourceRefs.size()==2 && sourceRefs.get(0).temporalReferenceAuthorityId()>0
                 && sourceRefs.get(0).temporalReferenceAuthorityId()==sourceRefs.get(1).temporalReferenceAuthorityId(),
                 "IFF repeats one actual owner-issued occurrence");
-        check(uses(a.view.phases().get(1).matrix(),"AFTER")==2,"both matrix uses remain");
-        check(count(a.view.temporalRoot(),"AFTER")==1,"one AFTER occurrence in inventory");
-        var inherited=a.view.phases().get(2).bindings().get(0);
+        check(uses(shared.view.phases().get(1).matrix(),"ALWAYS")==2,"both matrix uses remain");
+        check(count(shared.view.temporalRoot().children().get(0),"ALWAYS")==2,"one nested ALWAYS occurrence below its parent");
+        var inherited=shared.view.phases().get(2).bindings().get(0);
         check(inherited.role()==RepairView.BindingRole.INHERITED && inherited.ownerPhase()==1
-                && inherited.declaration().sameCertifiedPayload(a.view.phases().get(1).quantifiers().get(0)),
+                && inherited.declaration().sameCertifiedPayload(shared.view.phases().get(1).quantifiers().get(0)),
                 "inherited binder stays attached to original owner");
-        a.forms.get(0).requireAdmittedTemporalTree(); checks++;
-        var foreign=prepare(original,"inv18");
-        reject(() -> RepairProjection.project(a.evidence,foreign.forms),"lookalike source bundle cannot substitute");
+        shared.forms.get(0).requireAdmittedTemporalTree(); checks++;
+        var foreign=prepare(module,"shared");
+        reject(() -> RepairProjection.project(shared.evidence,foreign.forms),"lookalike source bundle cannot substitute");
         var field=NormalForm.class.getDeclaredField("matrixEGraphRoot"); field.setAccessible(true);
         field.set(foreign.forms.get(1),sourceRefs.get(0));
         reject(() -> foreign.forms.get(0).requireAdmittedTemporalTree(),"foreign owner REF rejected");
 
-        var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,"""
-                var sig File {}
-                var sig Protected, Trash in File {}
-                pred binary { always all p:Protected | (p in File iff ((p in Trash) releases (p in Protected))) }
-                pred separate { always all p:Protected | (p in File iff after p in Trash) and (p in Trash iff after p in Trash) }
-                pred differentOp { always all p:Protected | (after p in Trash) and (eventually p in Trash) }
-                pred differentOpIff { always all p:Protected | (p in File iff after p in Trash) and (p in Trash iff eventually p in Trash) }
-                pred differentOwner { (after all p:Protected | (p in File iff after p in Trash))
-                    and (always all q:Protected | (q in File iff after q in Trash)) }
-                pred scoped { always ((all p:Protected | p in File iff after p in Trash)
-                    and (all q:Protected | q in File iff after q in Protected)) }
-                """);
         var binary=prepare(module,"binary");
         System.out.println("BINARY_SOURCE_OPS "+binary.forms.stream().map(f -> f.getTemporalOp().name()).toList()
                 +" RELEASES="+count(binary.view.temporalRoot(),"RELEASES")+" UNTIL="+count(binary.view.temporalRoot(),"UNTIL")
@@ -105,9 +109,9 @@ public final class TemporalOccurrenceAccountingTest {
         check(uses(binary.view.phases().get(1).matrix(),"UNTIL")>0,"binary reference retains source operator");
         check(binary.view.phases().size()==4,"both binary branch phases retained");
         var separate=prepare(module,"separate");
-        check(count(separate.view.temporalRoot(),"AFTER")==2,"separate source occurrences with equal bodies remain distinct");
+        check(count(separate.view.temporalRoot().children().get(0),"ALWAYS")==3,"separate source occurrences with equal bodies remain distinct");
         var different=prepare(module,"differentOp");
-        check(count(different.view.temporalRoot(),"AFTER")==1 && count(different.view.temporalRoot(),"EVENTUALLY")==1,
+        check(count(different.view.temporalRoot(),"ALWAYS")==2 && count(different.view.temporalRoot(),"EVENTUALLY")==1,
                 "different temporal operators remain distinct");
         var polarity=prepare(module,"differentOpIff");
         var sourceOperators=polarity.forms.get(1).getTemporalChildren().stream().map(f -> f.getTemporalOp().name()).sorted().toList();
@@ -120,7 +124,7 @@ public final class TemporalOccurrenceAccountingTest {
                 && owners.view.temporalRoot().children().stream().allMatch(t -> t.children().size()==1),
                 "same local REF names in different parents remain separate");
         var scoped=prepare(module,"scoped");
-        check(count(scoped.view.temporalRoot(),"AFTER")==2,"distinct scoped binders not merged");
+        check(count(scoped.view.temporalRoot().children().get(0),"ALWAYS")==3,"distinct scoped binders not merged");
         var options=new A4Options(); options.solver=kodkod.engine.satlab.SATFactory.get("sat4j");
         for(int scope:new int[]{1,2,4}) {
             var bounded=CompUtil.parseEverything_fromString(A4Reporter.NOP,"""

@@ -1,8 +1,12 @@
 package is.fivefivefive.CanDis.core;
 
+import parser.ast.nodes.ResolvedBindingOrigins;
+
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicLong;
@@ -118,6 +122,8 @@ public class NormalForm {
         private final QuantiVar variable;
         private final long declarationOccurrence, variableOccurrence;
         private final int tupleSlot;
+        private final ResolvedBindingOrigins.Slot parsedBinding;
+        private final Object quantifierOccurrence;
         private final StructuralKey domain;
         private final List<QuantiVar> dependencies;
         private final is.fivefivefive.ACGN.alloy.SigSymbol signature;
@@ -132,15 +138,17 @@ public class NormalForm {
         private final java.util.Set<String> sourceAliases;
         private final SourceDeclarationOccurrence sourceOrigin;
 
-        private DeclarationFrame(NormalForm owner, QuantiVar variable, QuantiVar sourceCandidate, EGraphNode declaration,
+        private DeclarationFrame(NormalForm owner, Object quantifierOccurrence, QuantiVar variable, QuantiVar sourceCandidate, EGraphNode declaration,
                 EGraphNode sourceVariable, int tupleSlot, StructuralKey domain, List<QuantiVar> dependencies,
                 is.fivefivefive.ACGN.alloy.SigSymbol signature,GuardEditDomain guardEditDomain,
                 DomainNormalization domainNormalization) {
             this.owner = owner;
+            this.quantifierOccurrence = quantifierOccurrence;
             this.variable = variable;
             this.declarationOccurrence = declaration.getSourceOccurrenceLineage();
             this.variableOccurrence = sourceVariable.getSourceOccurrenceLineage();
             this.tupleSlot = tupleSlot;
+            this.parsedBinding = declaration.ownsParsedBinding(tupleSlot, sourceVariable) ? sourceVariable.parsedBinding() : null;
             this.domain = domain;
             this.dependencies = List.copyOf(dependencies);
             this.signature = signature;
@@ -176,6 +184,11 @@ public class NormalForm {
         public int tupleSlot() { return tupleSlot; }
         public StructuralKey domain() { return domain; }
         public List<QuantiVar> dependencies() { return dependencies; }
+
+        boolean sharesParsedQuantifierWith(DeclarationFrame other) {
+            return quantifierOccurrence != null && quantifierOccurrence == other.quantifierOccurrence
+                    && parsedBinding != null && other.parsedBinding != null;
+        }
 
         private boolean matchesIssuedBinding(NormalForm original, QuantiVar current, int index) {
             return owner == original && variable == current && vectorIndex == index
@@ -701,6 +714,10 @@ public class NormalForm {
     }
 
     org.json.JSONObject retainedDeclarationDomainEvidence(DeclarationFrame frame) {
+        return retainedDeclarationDomainEvidence(frame, false);
+    }
+
+    org.json.JSONObject retainedDeclarationDomainEvidence(DeclarationFrame frame, boolean allowRelationalUnion) {
         if (!authenticDeclarationFrame(frame)) return null;
         var original = comparisonSource();
         Boolean required = original.issuedDomainLowerings.get(frame);
@@ -722,7 +739,7 @@ public class NormalForm {
         while (!pending.isEmpty()) {
             var occurrence = pending.removeFirst();
             var node = occurrence.node();
-            if (node.domainGuardOrigin == origin && matchesDeclarationGuard(node, frame, env)) {
+            if (node.domainGuardOrigin == origin && matchesDeclarationGuard(node, frame, env, allowRelationalUnion)) {
                 if (found != null) return null;
                 found = evidence.put("kind", "matrix-membership").put("path", occurrence.path())
                         .put("opcode", expected.name()).put("occurrence", node.getSourceOccurrenceLineage())
@@ -749,22 +766,27 @@ public class NormalForm {
 
     private boolean matchesDeclarationGuard(EGraphNode node, DeclarationFrame frame,
             Map<String, QuantiVar> env) {
+        return matchesDeclarationGuard(node, frame, env, false);
+    }
+
+    private boolean matchesDeclarationGuard(EGraphNode node, DeclarationFrame frame,
+            Map<String, QuantiVar> env, boolean allowRelationalUnion) {
         Opcode expected = frame.quantifier == Quantifier.ALL ? Opcode.NOT_IN : Opcode.IN;
         if (node.getOpcode() != expected || node.getChildren().size() != 2) return false;
         var read = node.getChildren().get(0);
         var dependencies = new ArrayList<QuantiVar>();
-        var expectedDomain = retainedDomainKey(frame.domain, frame.dependencies);
+        var expectedDomain = retainedDomainKey(frame.domain, frame.dependencies, allowRelationalUnion);
         if (expectedDomain == null || read.getOpcode() != Opcode.VARIABLE
                 || !frame.variable.getName().equals(read.getAlphaName())
                 || read.getExactAlloyType() == null
                 || frame.exactType == null
                 || !frame.exactType.sameOccurrenceEvidenceAs(read.getExactAlloyType())) return false;
         var actualDomain = retainedDomainKey(
-                declarationDomainKey(node.getChildren().get(1), env, dependencies), dependencies);
+                declarationDomainKey(node.getChildren().get(1), env, dependencies), dependencies, allowRelationalUnion);
         if (expectedDomain.equals(actualDomain)) return true;
         var normalized = frame.domainNormalization;
         if (normalized == null) return false;
-        var normalizedDomain = retainedDomainKey(normalized.key, normalized.dependencies);
+        var normalizedDomain = retainedDomainKey(normalized.key, normalized.dependencies, allowRelationalUnion);
         return normalizedDomain != null && normalizedDomain.equals(actualDomain);
     }
 
@@ -840,25 +862,28 @@ public class NormalForm {
         return new DomainContext(StructuralKey.of(node.getOpcode().name(), scalars, children),containsGuard);
     }
 
-    private StructuralKey retainedDomainKey(StructuralKey key, List<QuantiVar> dependencies) {
+    private StructuralKey retainedDomainKey(StructuralKey key, List<QuantiVar> dependencies, boolean allowRelationalUnion) {
         var coordinates = new HashMap<String, String>();
         for (int i = 0; i < dependencies.size(); i++) {
             int index = identityIndex(comparisonSource().matrixQuantiVars, dependencies.get(i));
             if (index < 0) return null;
             coordinates.put("dependency/" + i, "owner-slot/" + index);
         }
-        return retainedDomainKey(key, coordinates);
+        return retainedDomainKey(key, coordinates, allowRelationalUnion);
     }
 
-    private static StructuralKey retainedDomainKey(StructuralKey key, Map<String, String> coordinates) {
+    private static StructuralKey retainedDomainKey(StructuralKey key, Map<String, String> coordinates, boolean allowRelationalUnion) {
         var scalars = new ArrayList<>(key.scalars());
         if (key.tag().equals("VARIABLE") && !scalars.isEmpty() && coordinates.containsKey(scalars.get(0)))
             scalars.set(0, coordinates.get(scalars.get(0)));
         var children = new ArrayList<StructuralKey>();
-        for (var child : key.children()) children.add(retainedDomainKey(child, coordinates));
-        // Only INTERSECT is commuted here. Dependency identities are substituted
-        // before sorting, so different owners/slots cannot collapse by position.
-        if (key.tag().equals("INTERSECT")) Collections.sort(children);
+        for (var child : key.children()) children.add(retainedDomainKey(child, coordinates, allowRelationalUnion));
+        // Compare issued relational unions after binding each read to its real owner.
+        // IPLUS has a distinct opcode; integer addition is not idempotent.
+        boolean union = allowRelationalUnion && key.tag().equals("PLUS");
+        if (key.tag().equals("INTERSECT") || union) Collections.sort(children);
+        if (union && !children.isEmpty() && children.stream().allMatch(children.get(0)::equals))
+            return children.get(0);
         return StructuralKey.of(key.tag(), scalars, children);
     }
 
@@ -1087,10 +1112,10 @@ public class NormalForm {
                 GuardEditDomain.from(sourceDomain), declarationDomainNormalization(sourceDomain, env));
     }
 
-    private DeclarationFrame retainDeclarationFrame(QuantiVar variable, QuantiVar sourceCandidate, EGraphNode declaration,
+    private DeclarationFrame retainDeclarationFrame(Object quantifierOccurrence, QuantiVar variable, QuantiVar sourceCandidate, EGraphNode declaration,
             EGraphNode sourceVariable, int tupleSlot, SourceDeclarationDomain domain) {
         if(domain==null)return null;
-        var frame=new DeclarationFrame(this,variable,sourceCandidate,declaration,sourceVariable,tupleSlot,domain.key,domain.dependencies,domain.signature,domain.guardEditDomain,domain.normalization);
+        var frame=new DeclarationFrame(this,quantifierOccurrence,variable,sourceCandidate,declaration,sourceVariable,tupleSlot,domain.key,domain.dependencies,domain.signature,domain.guardEditDomain,domain.normalization);
         issuedDeclarationFrames.add(frame);
         issuedDeclarationOrigins.put(frame, frame.sourceOrigin);
         variable.retainDeclarationFrame(frame);return frame;
@@ -1104,6 +1129,7 @@ public class NormalForm {
     private NormalForm comparisonSource;
     private final Map<Long, TemporalReferenceAuthority> temporalReferenceAuthorities;
     private final Object lifecycleLock;
+    private NormalForm lexicalParent;
     private TemporalOp temporalOp; // the temporal operator of the formula, if any, e.g., "before", "historically", "once", "always", "eventually", "until", "releases", "since", "triggered". If none, then it is a non-temporal formula.
     private int nextDisjointnessClass;
     private int prenexReductionsThisPass;
@@ -1615,6 +1641,7 @@ public class NormalForm {
         NormalForm checkedParent = java.util.Objects.requireNonNull(
                 parent, "temporal parent");
         this.lifecycleLock = checkedParent.lifecycleLock;
+        this.lexicalParent = checkedParent;
         this.certificationMatrixEGraphRoot = null;
         this.params = new ArrayList<>();
         this.matrixQuantiVars = new ArrayList<>();
@@ -2646,6 +2673,13 @@ public class NormalForm {
         inheritedQuantiVars.sort(java.util.Comparator.comparingInt(QuantiVar::getId));
         nextDisjointnessClass = 1;
         matrixEGraphRoot = removeEndNodes(matrixEGraphRoot);
+        if (temporalChildren.stream().anyMatch(child ->
+                child.temporalOp == TemporalOp.ALWAYS || child.temporalOp == TemporalOp.AFTER)) {
+            var seen = new java.util.HashSet<Long>();
+            var shared = new java.util.HashSet<Long>();
+            collectSharedPhaseReads(matrixEGraphRoot, seen, shared);
+            matrixEGraphRoot = normalizeSourcePhases(matrixEGraphRoot, shared, null);
+        }
         Map<String, String> inheritedAlphaNames = new HashMap<>();
         for (Map.Entry<String, QuantiVar> entry : inheritedBindings.entrySet()) {
             inheritedAlphaNames.put(entry.getKey(), entry.getValue().getName());
@@ -2654,6 +2688,7 @@ public class NormalForm {
         matrixEGraphRoot = alphaRenameBoundVariables(
                 matrixEGraphRoot, inheritedAlphaNames, new int[] { 0 });
         matrixEGraphRoot = betaRewriteLet(matrixEGraphRoot, new HashMap<>());
+        matrixEGraphRoot = simplifyBoundDomainPremises(matrixEGraphRoot, Map.of());
         matrixEGraphRoot = removeEndNodes(matrixEGraphRoot);
         unusedBindingReductions.clear();
         unusedBindingProjections.clear();
@@ -2669,8 +2704,12 @@ public class NormalForm {
         stages.onStage("begin-nnf", this);
         matrixEGraphRoot = removeEndNodes(toNNF(matrixEGraphRoot, false));
         matrixEGraphRoot = flattenBooleanAssociationForPrenex(matrixEGraphRoot);
+        matrixEGraphRoot = normalizeEndpointPredicates(matrixEGraphRoot);
+        matrixEGraphRoot = projectMembershipClauses(matrixEGraphRoot);
         stages.onStage("begin-unused-binding-descope", this);
         matrixEGraphRoot = descopeUnusedBindings(matrixEGraphRoot, "root", false);
+        // A vacuous sibling may have hidden a singleton membership clause.
+        matrixEGraphRoot = projectMembershipClauses(matrixEGraphRoot);
         matrixEGraphRoot = normalizePrePrenexSourceRules(matrixEGraphRoot);
         stages.onStage("alpha-beta-branch", this);
         stages.onStage("nnf", this);
@@ -2773,20 +2812,20 @@ public class NormalForm {
             }
             if (!primitive.isEmpty()
                     && primitive.equals(carrier)
-                    && cardinalityGuaranteesNonempty(variable.getCardinality())) {
+                    && !sourceNonemptySlots(variable).isEmpty()) {
                 inhabited.add(primitive);
             }
         }
     }
 
-    private static void recordDirectCarrierWitnesses(
+    private void recordDirectCarrierWitnesses(
             List<QuantiVar> variables,
             java.util.Set<String> inhabited) {
         for (QuantiVar variable : variables) {
             String primitive = normalizeType(variable.getTypeName());
             if (!primitive.isEmpty()
                     && primitive.equals(normalizeType(variable.getCarrierTypeName()))
-                    && cardinalityGuaranteesNonempty(variable.getCardinality())) {
+                    && !sourceNonemptySlots(variable).isEmpty()) {
                 inhabited.add(primitive);
             }
         }
@@ -2922,6 +2961,22 @@ public class NormalForm {
         for (EGraphNode child : children) {
             if (!isRelDecl(child.getOpcode())) collectBindingUses(child, uses);
         }
+        var witnessedDomains = new ArrayList<is.fivefivefive.ACGN.alloy.SigSymbol>();
+        for (var decl : children) {
+            if (decl.getOpcode() != Opcode.GENERICRELDECL || decl.getChildren().size() < 2) continue;
+            var domain = domainDescriptor(decl.getChildren().get(0));
+            if (domain.domain == null || domain.cardinality != Cardinality.ONE) continue;
+            var signature = domain.domain.authenticatedSignature();
+            if (signature == null) continue;
+            var slots = decl.getChildren().subList(1, decl.getChildren().size());
+            // A surviving singleton coordinate in any sibling declaration
+            // witnesses the same nominal domain, even if it admits empty models.
+            if (slots.stream().anyMatch(slot -> slot.getOpcode() == Opcode.VARIABLE
+                    && slot.getExactAlloyType() != null && slot.getExactAlloyType().sameOccurrenceEvidenceAs(
+                            domain.domain.getExactAlloyType()) && uses.contains(bindingKey(slot)))) {
+                witnessedDomains.add(signature);
+            }
+        }
         List<EGraphNode> retainedChildren = new ArrayList<>();
         List<EGraphNode> guards = new ArrayList<>();
         // Later domains may read earlier bindings. Only surviving declarations
@@ -2962,12 +3017,17 @@ public class NormalForm {
             if (kept.size() == slots.size()) { collectBindingUses(decl, uses); retainedChildren.add(decl); continue; }
             String residual = "same-domain-retained-witness";
             if (kept.isEmpty()) {
-                residual = "admissible-domain-existence";
-                // SET/LONE admit the empty relation even if their carrier is empty.
-                if (domain.cardinality != Cardinality.SET && domain.cardinality != Cardinality.LONE) {
-                    collectBindingUses(domain.domain, uses);
-                    guards.add(EGraphNode.buildDerivedRelationCardinality(
-                            node, Opcode.SOME, cloneEGraph(domain.domain).getEClassRef()));
+                var signature = domain.domain.authenticatedSignature();
+                boolean witnessed = domain.cardinality == Cardinality.ONE && signature != null
+                        && witnessedDomains.stream().anyMatch(signature::isSameParserSignatureAs);
+                if (!witnessed) {
+                    residual = "admissible-domain-existence";
+                    // SET/LONE admit the empty relation even if their carrier is empty.
+                    if (domain.cardinality != Cardinality.SET && domain.cardinality != Cardinality.LONE) {
+                        collectBindingUses(domain.domain, uses);
+                        guards.add(EGraphNode.buildDerivedRelationCardinality(
+                                node, Opcode.SOME, cloneEGraph(domain.domain).getEClassRef()));
+                    }
                 }
             } else {
                 collectBindingUses(decl, uses);
@@ -3156,7 +3216,7 @@ public class NormalForm {
     }
 
     @LeanVerifiedRewrite("R0-CORE-003")
-    private static EGraphNode betaRewriteLet(EGraphNode node, Map<String, EGraphNode> bindings) {
+    static EGraphNode betaRewriteLet(EGraphNode node, Map<String, EGraphNode> bindings) {
         if (node == null) {
             return null;
         }
@@ -3191,6 +3251,10 @@ public class NormalForm {
                     rewritten.addNormalizedChild(rewrittenChild);
                 }
             }
+            if (rewritten.getOpcode() == Opcode.FORALL)
+                return eliminateUniversalMembership(mergeUniversalTupleTest(rewritten));
+            if (rewritten.getOpcode() == Opcode.EXISTS || rewritten.getOpcode() == Opcode.NO)
+                return projectNestedWitness(rewritten);
             return rewritten;
         }
 
@@ -3211,6 +3275,505 @@ public class NormalForm {
             }
         }
         return rewritten;
+    }
+
+    private static EGraphNode normalizeEndpointPredicates(EGraphNode node) {
+        if (node == null) return null;
+        if (node.getOpcode() == Opcode.FORALL) {
+            var normalized = normalizeUniversalEndpoints(node);
+            if (normalized != node) return normalized;
+        }
+        var endpoint = node.endpointPredicate();
+        if (endpoint != null && CallMetadata.require(node).arity() == 1)
+            return normalizedEndpointCall(node, endpoint.incoming(), node.getChildren().get(0));
+        var children = new ArrayList<EGraphNode>(node.getChildren().size());
+        boolean changed = false;
+        for (var child : node.getChildren()) {
+            var result = normalizeEndpointPredicates(child);
+            changed |= result != child;
+            children.add(result);
+        }
+        return changed ? withEndpointChildren(node, children) : node;
+    }
+
+    private static EGraphNode withEndpointChildren(EGraphNode template, List<EGraphNode> children) {
+        var result = copyShallow(template, template.getOpcode());
+        result.setNormalizedChildren(children);
+        return result;
+    }
+
+    private static EGraphNode normalizedEndpointCall(EGraphNode call, boolean incoming, EGraphNode argument) {
+        String identity = call.endpointPredicate().canonicalIdentity(incoming);
+        var rewritten = withEndpointChildren(call, List.of(argument));
+        rewritten.setSourceName(identity);
+        rewritten.setSemanticIdentity(identity);
+        return rewritten;
+    }
+
+    private static EGraphNode negatedEndpointCall(EGraphNode term) {
+        if (term.getOpcode() != Opcode.NOT || term.getChildren().size() != 1
+                || !EGraphNode.hasBooleanRewriteAuthority(term)) return null;
+        var call = term.getChildren().get(0);
+        if (call.endpointPredicate() == null || CallMetadata.require(call).arity() != 1) return null;
+        var argument = call.getChildren().get(0);
+        return argument.getOpcode() == Opcode.VARIABLE && argument.getChildren().isEmpty() ? call : null;
+    }
+
+    /** An empty relation has neither sources nor targets. A relation with no
+     * two consecutive edges has no edge between two sources or two targets. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode normalizeUniversalEndpoints(EGraphNode root) {
+        if (!EGraphNode.hasParserQuantifierSourceAuthority(root, Opcode.FORALL)
+                || !EGraphNode.hasBooleanFormulaType(root)) return root;
+        var parts = root.getChildren();
+        if (parts.size() < 2) return root;
+        var slots = new java.util.HashSet<String>();
+        is.fivefivefive.ACGN.alloy.SigSymbol carrier = null;
+        for (var decl : parts.subList(0, parts.size() - 1)) {
+            if (decl.getOpcode() != Opcode.GENERICRELDECL || decl.getChildren().size() < 2) return root;
+            var domain = domainDescriptor(decl.getChildren().get(0));
+            if (domain.cardinality != Cardinality.ONE || domain.domain == null) return root;
+            var signature = domain.domain.authenticatedSignature();
+            if (signature == null || carrier != null && !carrier.isSameParserSignatureAs(signature)) return root;
+            carrier = signature;
+            for (var slot : decl.getChildren().subList(1, decl.getChildren().size())) {
+                if (slot.getOpcode() != Opcode.VARIABLE || slot.getAlphaName() == null
+                        || !slot.getAlphaName().startsWith("@bind:") || !slots.add(slot.getAlphaName())
+                        || !domain.domain.getExactAlloyType().sameOccurrenceEvidenceAs(slot.getExactAlloyType())) return root;
+            }
+        }
+        var body = parts.get(parts.size() - 1);
+        if (slots.size() == 1) {
+            var call = negatedEndpointCall(body);
+            if (call != null && slots.contains(bindingKey(call.getChildren().get(0)))
+                    && call.endpointPredicate().domain().isSameParserSignatureAs(carrier)) {
+                var rewritten = normalizedEndpointCall(call, false, call.getChildren().get(0));
+                return withEndpointBody(root, withEndpointChildren(body, List.of(rewritten)));
+            }
+            return root;
+        }
+        if (slots.size() != 2 || body.getOpcode() != Opcode.OR || !EGraphNode.hasBooleanRewriteAuthority(body)) return root;
+        var literals = body.getChildren();
+        EGraphNode edge = null, negative = null;
+        var seen = new java.util.HashSet<String>();
+        for (var literal : literals) {
+            if (literal.getOpcode() == Opcode.NOT_IN && (isSourceMembership(literal) || literal.isDualSourceMembership())) {
+                if (edge != null) return root;
+                edge = literal;
+                continue;
+            }
+            var call = negatedEndpointCall(literal);
+            if (call == null || !call.endpointPredicate().domain().isSameParserSignatureAs(carrier)
+                    || negative != null && !call.endpointPredicate().sameDirectedField(negatedEndpointCall(negative).endpointPredicate())
+                    || !seen.add(bindingKey(call.getChildren().get(0)))) return root;
+            negative = literal;
+        }
+        if (negative == null || edge == null || !slots.containsAll(seen)) return root;
+        var tuple = edge.getChildren().get(0);
+        var field = edge.getChildren().get(1);
+        var call = negatedEndpointCall(negative);
+        var endpoint = call.endpointPredicate();
+        if (tuple.getOpcode() != Opcode.ARROW || tuple.getChildren().size() != 2 || !field.getChildren().isEmpty()
+                || !endpoint.matchesField(field.authenticatedField(), field.getExactAlloyType())) return root;
+        var from = tuple.getChildren().get(0);
+        var to = tuple.getChildren().get(1);
+        if (from.getOpcode() != Opcode.VARIABLE || to.getOpcode() != Opcode.VARIABLE
+                || !slots.contains(bindingKey(from)) || !slots.contains(bindingKey(to))
+                || bindingKey(from).equals(bindingKey(to))) return root;
+        // For an edge x->y, x is already a source and y is already a
+        // target. Only incoming(x) or outgoing(y) imposes a second edge.
+        if (!seen.contains(bindingKey(endpoint.incoming() ? from : to))) return root;
+        var rewritten = normalizedEndpointCall(call, false, to);
+        var guard = withEndpointChildren(negative, List.of(rewritten));
+        return withEndpointBody(root, withEndpointChildren(body, List.of(edge, guard)));
+    }
+
+    private static EGraphNode withEndpointBody(EGraphNode root, EGraphNode body) {
+        var parts = new ArrayList<>(root.getChildren());
+        parts.set(parts.size() - 1, body);
+        return withEndpointChildren(root, parts);
+    }
+
+    /** After Boolean dualization, a universal clause containing x not in S
+     * constrains only x in D & S. Terms independent of x stay in the clause. */
+    private static EGraphNode projectMembershipClauses(EGraphNode node) {
+        if (node == null || node.getChildren().isEmpty()) return node;
+        var children = new ArrayList<EGraphNode>(node.getChildren().size());
+        boolean changed = false;
+        for (var child : node.getChildren()) {
+            var projected = projectMembershipClauses(child);
+            children.add(projected);
+            changed |= child != projected;
+        }
+        if (changed) node.setNormalizedChildren(children);
+        if (node.getOpcode() == Opcode.AND || node.getOpcode() == Opcode.OR) {
+            var literal = repeatedMembershipLiteral(node);
+            if (literal != null) return literal;
+        }
+        if (node.getOpcode() == Opcode.AND) return collapseRepeatedMembershipClause(node);
+        if (node.getOpcode() == Opcode.OR) return projectUniversalClause(node);
+        if (node.getOpcode() == Opcode.EXISTS || node.getOpcode() == Opcode.NO) return projectNestedWitness(node);
+        if (node.getOpcode() != Opcode.FORALL) return node;
+        node = orderGuardedPeers(node);
+        return node.getChildren().get(node.getChildren().size() - 1).getOpcode() == Opcode.AND
+                ? projectConjoinedMembershipClauses(node) : projectUniversalClause(node);
+    }
+
+    /** Orient interchangeable same-domain slots before prenex reuses them
+     * across independent conjuncts. The unique signature guard distinguishes
+     * the two roles in a clause containing their equality. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode orderGuardedPeers(EGraphNode root) {
+        var parts = root.getChildren();
+        if (parts.size() != 2 || !EGraphNode.hasParserQuantifierSourceAuthority(root, Opcode.FORALL)
+                || parts.get(0).getOpcode() != Opcode.GENERICRELDECL || parts.get(1).getOpcode() != Opcode.OR
+                || !EGraphNode.hasBooleanRewriteAuthority(parts.get(1))) return root;
+        var decl = parts.get(0);
+        var slots = decl.getChildren();
+        if (slots.size() != 3 || slots.get(1).getOpcode() != Opcode.VARIABLE
+                || slots.get(2).getOpcode() != Opcode.VARIABLE) return root;
+        String first = slots.get(1).getAlphaName(), second = slots.get(2).getAlphaName();
+        if (first == null || second == null || first.equals(second)) return root;
+        String guarded = null;
+        boolean peersCompared = false;
+        for (var term : parts.get(1).getChildren()) {
+            var operands = term.getChildren();
+            if (operands.size() != 2 || operands.get(0).getOpcode() != Opcode.VARIABLE) continue;
+            String key = operands.get(0).getAlphaName();
+            if (term.getOpcode() == Opcode.EQUALS && operands.get(1).getOpcode() == Opcode.VARIABLE) {
+                String other = operands.get(1).getAlphaName();
+                peersCompared |= first.equals(key) && second.equals(other) || second.equals(key) && first.equals(other);
+            } else if (term.getOpcode() == Opcode.NOT_IN && (isSourceMembership(term) || term.isDualSourceMembership())
+                    && operands.get(1).authenticatedSignature() != null && (first.equals(key) || second.equals(key))) {
+                if (guarded != null && !guarded.equals(key)) return root;
+                guarded = key;
+            }
+        }
+        if (!peersCompared || !second.equals(guarded)) return root;
+        var ordered = copyShallow(decl, decl.getOpcode());
+        ordered.addNormalizedChild(slots.get(0));
+        ordered.addNormalizedChild(slots.get(2));
+        ordered.addNormalizedChild(slots.get(1));
+        var result = copyShallow(root, Opcode.FORALL);
+        result.addNormalizedChild(ordered);
+        result.addNormalizedChild(parts.get(1));
+        return result;
+    }
+
+    /** Flatten all x | no y | (x -> y) in R into the two-slot universal with
+     * a negative test, including when prenexing must leave both scopes local. */
+    @LeanVerifiedRewrite("R0-CORE-012")
+    private static EGraphNode mergeUniversalTupleTest(EGraphNode root) {
+        var outer = sourceAtomQuantifier(root, Opcode.FORALL);
+        if (outer == null) return root;
+        var kind = outer.body.getOpcode();
+        if (kind != Opcode.FORALL && kind != Opcode.NO) return root;
+        var inner = sourceAtomQuantifier(outer.body, kind);
+        if (inner == null || !isSourceMembership(inner.body)
+                || inner.body.getOpcode() != (kind == Opcode.NO ? Opcode.IN : Opcode.NOT_IN)) return root;
+        var tuple = inner.body.getChildren().get(0);
+        if (tuple.getOpcode() != Opcode.ARROW || tuple.getChildren().size() != 2
+                || !containsBindingReference(tuple, outer.slot) || !containsBindingReference(tuple, inner.slot))
+            return root;
+        var result = copyShallow(root, Opcode.FORALL);
+        result.addNormalizedChild(outer.declaration);
+        result.addNormalizedChild(inner.declaration);
+        result.addNormalizedChild(kind == Opcode.NO ? toNNF(inner.body, true) : inner.body);
+        return result;
+    }
+
+    private record MembershipLiteral(Opcode polarity, String left, String right) {}
+
+    private static MembershipLiteral membershipLiteralKey(EGraphNode term) {
+        if ((term.getOpcode() != Opcode.IN && term.getOpcode() != Opcode.NOT_IN)
+                || (!isSourceMembership(term) && !term.isDualSourceMembership())
+                || term.getChildren().size() != 2 || containsOpcode(term, Opcode.REF)) return null;
+        var operands = term.getChildren();
+        return new MembershipLiteral(term.getOpcode(), operands.get(0).semanticInvocationContentKey(),
+                operands.get(1).semanticInvocationContentKey());
+    }
+
+    /** Keep a direct source occurrence when both it and a dualized occurrence
+     * encode the same literal, so the subsequent membership rewrite can use it. */
+    @LeanVerifiedRewrite("R0-CORE-019")
+    private static EGraphNode repeatedMembershipLiteral(EGraphNode connective) {
+        if (!EGraphNode.hasBooleanRewriteAuthority(connective) || connective.getChildren().size() < 2)
+            return null;
+        var representative = connective.getChildren().get(0);
+        var key = membershipLiteralKey(representative);
+        if (key == null) return null;
+        for (var term : connective.getChildren()) {
+            if (!key.equals(membershipLiteralKey(term))) return null;
+            if (isSourceMembership(term)) representative = term;
+        }
+        return representative;
+    }
+
+    /** NNF can spell the same negative literal as a dualized IN or an explicit
+     * NOT_IN. Compare their authenticated operands inside one lexical scope. */
+    @LeanVerifiedRewrite({"R0-CORE-018", "R0-CORE-019"})
+    private static EGraphNode collapseRepeatedMembershipClause(EGraphNode conjunction) {
+        var clauses = conjunction.getChildren();
+        if (clauses.size() < 2 || !EGraphNode.hasBooleanRewriteAuthority(conjunction)) return conjunction;
+        Set<MembershipLiteral> first = null;
+        for (var clause : clauses) {
+            if (clause.getOpcode() != Opcode.OR || !EGraphNode.hasBooleanRewriteAuthority(clause))
+                return conjunction;
+            var literals = new java.util.HashSet<MembershipLiteral>();
+            for (var term : clause.getChildren()) {
+                var key = membershipLiteralKey(term);
+                if (key == null) return conjunction;
+                literals.add(key);
+            }
+            if (first == null) first = literals;
+            else if (!first.equals(literals)) return conjunction;
+        }
+        return clauses.get(0);
+    }
+
+    /** Distribute a singleton universal over conjuncts of unary membership
+     * clauses when projection leaves at most one clause with a live binder. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode projectConjoinedMembershipClauses(EGraphNode node) {
+        var source = sourceAtomQuantifier(node, Opcode.FORALL);
+        if (source == null || !EGraphNode.hasBooleanRewriteAuthority(source.body)) return node;
+        var slot = source.declaration.getChildren().get(1);
+        var result = copyShallow(source.body, Opcode.AND);
+        boolean retainedBinder = false;
+        for (var clause : source.body.getChildren()) {
+            if (clause.getOpcode() != Opcode.OR || !EGraphNode.hasBooleanRewriteAuthority(clause)
+                    || !clause.getChildren().stream().allMatch(term -> clauseMembership(term, slot))) return node;
+            var universal = copyShallow(node, Opcode.FORALL);
+            universal.addNormalizedChild(source.declaration);
+            universal.addNormalizedChild(clause);
+            var projected = projectUniversalClause(universal);
+            if (projected == universal) {
+                if (retainedBinder) return node;
+                retainedBinder = true;
+            }
+            result.addNormalizedChild(projected);
+        }
+        return result;
+    }
+
+    /** Project one independent singleton coordinate at a time. The remaining
+     * conjuncts must be independent of that coordinate. This includes the
+     * domains of surviving declarations and excludes hidden temporal reads. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode projectConjunctiveWitness(EGraphNode root) {
+        var kind = root.getOpcode();
+        var parts = root.getChildren();
+        if ((kind != Opcode.EXISTS && kind != Opcode.NO) || parts.size() < 2
+                || !EGraphNode.hasParserQuantifierSourceAuthority(root, kind)
+                || !EGraphNode.hasBooleanFormulaType(root)
+                || containsOpcode(root, Opcode.REF) || containsOpcode(root, Opcode.PRIME)) return root;
+        var body = parts.get(parts.size() - 1);
+        var terms = new ArrayList<EGraphNode>();
+        collectUniversalGuards(body, terms);
+        var prefix = List.of(root);
+        for (var declaration : parts.subList(0, parts.size() - 1)) {
+            var bindings = declaration.getChildren();
+            if (declaration.getOpcode() != Opcode.GENERICRELDECL || bindings.size() < 2) continue;
+            var domain = domainDescriptor(bindings.get(0));
+            if (domain.cardinality != Cardinality.ONE || domain.domain == null) continue;
+            for (var slot : bindings.subList(1, bindings.size())) {
+                String key = slot.getAlphaName();
+                if (slot.getOpcode() != Opcode.VARIABLE || key == null || !key.startsWith("@bind:")
+                        || mentionsInDomain(prefix, key)) continue;
+                var sets = new ArrayList<EGraphNode>();
+                var independent = new ArrayList<EGraphNode>();
+                for (var term : terms) {
+                    if (!containsBindingReference(term, key)) independent.add(term);
+                    else if (term.getOpcode() == Opcode.IN && clauseMembership(term, slot))
+                        sets.add(term.getChildren().get(1));
+                    else {
+                        sets.clear();
+                        break;
+                    }
+                }
+                if (sets.isEmpty()) continue;
+                var witness = EGraphNode.parserCertifiedWitnessClause(root, slot, domain.domain, sets, null);
+                if (witness == null) continue;
+                var conjunction = conjoin(witness, independent);
+                var remaining = retainMembershipPrefix(prefix, declaration, key, conjunction);
+                if (remaining != conjunction) return projectConjunctiveWitness(remaining);
+                return kind == Opcode.NO ? toNNF(conjunction, true) : conjunction;
+            }
+        }
+        return root;
+    }
+
+    /** some X | some Y | P, and no X | some Y | P, range over the same
+     * dependent tuples as their grouped spellings. Keep the original scope
+     * unless the pointwise rule consumes a coordinate. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode projectNestedWitness(EGraphNode root) {
+        var parts = root.getChildren();
+        if (parts.size() < 2 || parts.get(parts.size() - 1).getOpcode() != Opcode.EXISTS)
+            return projectConjunctiveWitness(root);
+        var grouped = copyShallow(root, root.getOpcode());
+        var level = root;
+        while (true) {
+            var children = level.getChildren();
+            if (!EGraphNode.hasParserQuantifierSourceAuthority(level, level.getOpcode()) || children.size() < 2)
+                return root;
+            for (var decl : children.subList(0, children.size() - 1)) {
+                if (!isRelDecl(decl.getOpcode()) || decl.getChildren().size() < 2) return root;
+                grouped.addNormalizedChild(decl);
+            }
+            level = children.get(children.size() - 1);
+            if (level.getOpcode() != Opcode.EXISTS) break;
+        }
+        grouped.addNormalizedChild(level);
+        var projected = projectConjunctiveWitness(grouped);
+        return projected == grouped ? root : projected;
+    }
+
+    /** A binder's declared signature contains its bound atom at the binding
+     * instant. Skip temporal nodes where the signature can denote another set. */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode simplifyBoundDomainPremises(EGraphNode node,
+            Map<String, is.fivefivefive.ACGN.alloy.SigSymbol> domains) {
+        var children = node.getChildren();
+        if (children.isEmpty() || node.getOpcode() == Opcode.REF || node.getOpcode() == Opcode.PRIME) return node;
+        if (node.getOpcode() == Opcode.IMPLIES && children.size() == 2
+                && EGraphNode.hasBooleanRewriteAuthority(node) && EGraphNode.hasBooleanOperands(node)
+                && isPositiveSourceMembership(children.get(0))) {
+            var args = children.get(0).getChildren();
+            var variable = args.get(0);
+            var bound = variable.getAlphaName() == null ? null : domains.get(variable.getAlphaName());
+            var tested = args.get(1).authenticatedSignature();
+            if (variable.getOpcode() == Opcode.VARIABLE && bound != null && tested != null
+                    && bound.isSameParserSignatureAs(tested))
+                return simplifyBoundDomainPremises(children.get(1), domains);
+        }
+        if (isQuantifierNode(node)) {
+            Map<String, is.fivefivefive.ACGN.alloy.SigSymbol> nested = new HashMap<>(domains);
+            for (var decl : children) {
+                if (!isRelDecl(decl.getOpcode()) || decl.getChildren().size() < 2) continue;
+                var slots = decl.getChildren();
+                var domain = domainDescriptor(slots.get(0));
+                var signature = domain.domain == null ? null : domain.domain.authenticatedSignature();
+                for (var slot : slots.subList(1,slots.size())) {
+                    var key = slot.getAlphaName();
+                    if (key == null || !key.startsWith("@bind:")) continue;
+                    if (domain.cardinality == Cardinality.ONE && signature != null) nested.put(key, signature);
+                    else nested.remove(key);
+                }
+            }
+            var body = children.get(children.size()-1);
+            var rewritten = simplifyBoundDomainPremises(body, nested);
+            if (rewritten != body) {
+                var updated = new ArrayList<>(children);
+                updated.set(updated.size()-1, rewritten);
+                node.setNormalizedChildren(updated);
+            }
+        } else {
+            var updated = new ArrayList<EGraphNode>(children.size());
+            for (var child : children) updated.add(simplifyBoundDomainPremises(child, domains));
+            if (!updated.equals(children)) node.setNormalizedChildren(updated);
+        }
+        return node;
+    }
+
+    private static boolean clauseMembership(EGraphNode node, EGraphNode slot) {
+        return (node.getOpcode() == Opcode.IN || node.getOpcode() == Opcode.NOT_IN)
+                && (isSourceMembership(node) || node.isDualSourceMembership())
+                && node.getChildren().size() == 2 && node.getChildren().get(0).getOpcode() == Opcode.VARIABLE
+                && slot.getAlphaName().equals(node.getChildren().get(0).getAlphaName())
+                && !containsBindingReference(node.getChildren().get(1), slot.getAlphaName());
+    }
+
+    /** Collect the pointwise alternatives of a universal clause. Crossing an OR
+     * is licensed only for a binder absent from every other alternative. */
+    private static boolean collectUniversalClause(EGraphNode node, List<EGraphNode> prefix,
+            List<EGraphNode> alternatives) {
+        var children = node.getChildren();
+        if (node.getOpcode() == Opcode.FORALL
+                && EGraphNode.hasParserQuantifierSourceAuthority(node, Opcode.FORALL)) {
+            if (children.size() < 2 || !children.subList(0, children.size() - 1).stream()
+                    .allMatch(decl -> isRelDecl(decl.getOpcode()) && decl.getChildren().size() >= 2)) return false;
+            prefix.add(node);
+            return collectUniversalClause(children.get(children.size() - 1), prefix, alternatives);
+        }
+        if (node.getOpcode() == Opcode.OR && EGraphNode.hasBooleanRewriteAuthority(node)
+                && EGraphNode.hasBooleanOperands(node)) {
+            for (var disjunct : children) {
+                int before = prefix.size();
+                if (!collectUniversalClause(disjunct, prefix, alternatives)) return false;
+                for (var lifted : prefix.subList(before, prefix.size())) {
+                    var parts = lifted.getChildren();
+                    for (var decl : parts.subList(0, parts.size() - 1)) {
+                        for (var slot : decl.getChildren().subList(1, decl.getChildren().size())) {
+                            var key = slot.getAlphaName();
+                            if (key == null || !key.startsWith("@bind:") || children.stream()
+                                    .anyMatch(sibling -> sibling != disjunct && containsBindingReference(sibling, key)))
+                                return false;
+                        }
+                    }
+                }
+            }
+        } else {
+            alternatives.add(node);
+        }
+        return true;
+    }
+
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode projectUniversalClause(EGraphNode root) {
+        if (containsOpcode(root, Opcode.REF) || containsOpcode(root, Opcode.PRIME)) return root;
+        var prefix = new ArrayList<EGraphNode>();
+        var terms = new ArrayList<EGraphNode>();
+        if (!collectUniversalClause(root, prefix, terms) || prefix.isEmpty() || terms.isEmpty()) return root;
+        boolean singleNegative = terms.size() == 1 && terms.get(0).getOpcode() == Opcode.NOT_IN
+                && terms.get(0).getChildren().size() == 2;
+        if (terms.size() == 1 && !singleNegative) return root;
+        for (var level : prefix) {
+            var parts = level.getChildren();
+            for (var decl : parts.subList(0,parts.size()-1)) {
+                if (decl.getOpcode() != Opcode.GENERICRELDECL) continue;
+                var domain = domainDescriptor(decl.getChildren().get(0));
+                if (domain.cardinality != Cardinality.ONE || domain.domain == null) continue;
+                if (singleNegative && !containsOpcode(domain.domain, Opcode.VARIABLE)
+                        && !containsOpcode(terms.get(0).getChildren().get(1), Opcode.VARIABLE)) continue;
+                for (var slot : decl.getChildren().subList(1,decl.getChildren().size())) {
+                    var key = slot.getAlphaName();
+                    if (slot.getOpcode() != Opcode.VARIABLE || key == null || !key.startsWith("@bind:")
+                            || mentionsInDomain(prefix,key)) continue;
+                    var filters = new ArrayList<EGraphNode>();
+                    var outside = new ArrayList<EGraphNode>();
+                    EGraphNode positive = null;
+                    boolean supported = true;
+                    for (var term : terms) {
+                        if (!containsBindingReference(term,key)) outside.add(term);
+                        else if (!clauseMembership(term,slot)) { supported = false; break; }
+                        else if (term.getOpcode() == Opcode.NOT_IN) filters.add(term.getChildren().get(1));
+                        else if (positive == null) positive = term.getChildren().get(1);
+                        else { supported = false; break; }
+                    }
+                    if (!supported || filters.isEmpty() && positive == null) continue;
+                    var result = EGraphNode.parserCertifiedWitnessClause(level, slot, domain.domain, filters, positive);
+                    if (result == null) continue;
+                    if (!outside.isEmpty()) {
+                        var remaining = syntheticNode(root, Opcode.OR, -1);
+                        outside.forEach(remaining::addNormalizedChild);
+                        remaining.addNormalizedChild(result);
+                        result = remaining;
+                    }
+                    return projectUniversalClause(retainMembershipPrefix(prefix, decl, key, result));
+                }
+            }
+        }
+        return root;
+    }
+
+    private static boolean mentionsInDomain(List<EGraphNode> prefix, String key) {
+        for (var level : prefix) {
+            var parts = level.getChildren();
+            for (var decl : parts.subList(0,parts.size()-1))
+                if (containsBindingReference(decl.getChildren().get(0), key)) return true;
+        }
+        return false;
     }
 
     private static boolean shadowsLetBindings(EGraphNode node) {
@@ -3359,12 +3922,14 @@ public class NormalForm {
             List<EGraphNode> bodyParts = new ArrayList<>();
             List<EGraphNode> children = node.getChildren();
             List<QuantiVar> projectionBindings = new ArrayList<>();
+            // A distinct visit issues one shared owner for all declarations of this quantifier.
+            Object quantifierOccurrence = new Object();
             boolean bodyNegated = (node.getOpcode() == Opcode.NO && !negated)
                     || (negated && !consumesMatrixNegation(node.getOpcode()));
             for (int i = 0; i < children.size(); i++) {
                 EGraphNode child = children.get(i);
                 if (isRelDecl(child.getOpcode())) {
-                    RelDeclResult relDecl = prenexRelDecl(node.getOpcode(), child, scopedEnv, nextVarId, false, negated, localConstraints,
+                    RelDeclResult relDecl = prenexRelDecl(quantifierOccurrence, node.getOpcode(), child, scopedEnv, nextVarId, false, negated, localConstraints,
                             bindingPath + "/decl[" + i + "]", slots, node.getSourceOrigin());
                     if (relDecl.emptyDomainValue != null) {
                         throw new IllegalStateException(
@@ -3439,7 +4004,7 @@ public class NormalForm {
         for (int i : prenexChildOrder(node.getOpcode(), children)) {
             EGraphNode child = children.get(i);
             if (isRelDecl(child.getOpcode())) {
-                prenexRelDecl(Opcode.FORALL, child, env, nextVarId, true, false, constraints,
+                prenexRelDecl(null, Opcode.FORALL, child, env, nextVarId, true, false, constraints,
                         bindingPath + "/param[" + i + "]", slots, null);
                 continue;
             }
@@ -3471,6 +4036,157 @@ public class NormalForm {
         return node;
     }
 
+    /**
+     * Project the member of a universal membership test out of a contiguous
+     * universal prefix. The other coordinates may occur in its domain and RHS,
+     * but their domains must not depend on the projected coordinate.
+     */
+    @LeanVerifiedRewrite("R0-BIND-002")
+    private static EGraphNode eliminateUniversalMembership(EGraphNode root) {
+        List<EGraphNode> prefix = new ArrayList<>();
+        EGraphNode body = root;
+        int slots = 0;
+        while (body.getOpcode() == Opcode.FORALL) {
+            List<EGraphNode> children = body.getChildren();
+            if (!EGraphNode.hasBooleanFormulaType(body)
+                    || !EGraphNode.hasParserQuantifierSourceAuthority(body, Opcode.FORALL)
+                    || children.size() < 2) return root;
+            for (int i = 0; i < children.size() - 1; i++) {
+                var declaration = children.get(i);
+                if (!isRelDecl(declaration.getOpcode()) || declaration.getChildren().size() < 2)
+                    return root;
+                slots += declaration.getChildren().size() - 1;
+            }
+            prefix.add(body);
+            body = children.get(children.size() - 1);
+        }
+        if (slots < 2) return root;
+
+        EGraphNode predicate = body;
+        EGraphNode guard = null;
+        if (body.getOpcode() == Opcode.IMPLIES && body.getChildren().size() == 2
+                && EGraphNode.hasBooleanRewriteAuthority(body)) {
+            guard = body.getChildren().get(0);
+            body = body.getChildren().get(1);
+        }
+        if (!isPositiveSourceMembership(body)) return root;
+        var member = body.getChildren().get(0);
+        var relation = body.getChildren().get(1);
+        String key = member.getAlphaName();
+        var memberType = member.getExactAlloyType();
+        if (member.getOpcode() != Opcode.VARIABLE || memberType == null
+                || memberType.kind() != is.fivefivefive.ACGN.alloy.ExactAlloyType.Kind.RELATION
+                || memberType.relationArity() != 1 || key == null || !key.startsWith("@bind:")
+                || containsBindingReference(relation, key) || containsOpcode(root, Opcode.REF)) return root;
+
+        var selected = correlatedMembershipDeclaration(root, prefix, relation, key);
+        if (selected == null) return root;
+        var descriptor = domainDescriptor(selected.getChildren().get(0));
+        if (descriptor.cardinality != Cardinality.ONE || descriptor.domain == null) return root;
+        var guards = new ArrayList<EGraphNode>();
+        if (guard != null) collectUniversalGuards(guard, guards);
+        var domain = guardedMembershipDomain(descriptor.domain, guards, key);
+        if (domain == null) return root;
+
+        var result = EGraphNode.parserCertifiedMembershipQuantifierElimination(
+                root, Opcode.FORALL, Cardinality.ONE, member.getEClassRef(), domain.getEClassRef(),
+                relation.getEClassRef(), true);
+        if (result == null) return root;
+        if (!guards.isEmpty()) {
+            var implication = copyShallow(predicate, Opcode.IMPLIES);
+            implication.addNormalizedChild(conjoin(null, guards));
+            implication.addNormalizedChild(result);
+            result = implication;
+        }
+        return retainMembershipPrefix(prefix, selected, key, result);
+    }
+
+    private static EGraphNode correlatedMembershipDeclaration(EGraphNode root,
+            List<EGraphNode> prefix, EGraphNode relation, String key) {
+        // Leave dead slots to the liveness pass, which records their source positions.
+        Set<String> uses = new java.util.HashSet<>();
+        collectBindingUses(root, uses);
+        EGraphNode selected = null;
+        boolean correlated = false;
+        for (var owner : prefix) {
+            var children = owner.getChildren();
+            for (var decl : children.subList(0, children.size() - 1)) {
+                var terms = decl.getChildren();
+                if (containsBindingReference(terms.get(0), key)) return null;
+                for (var slot : terms.subList(1, terms.size())) {
+                    if (slot.getOpcode() != Opcode.VARIABLE || slot.getAlphaName() == null
+                            || !uses.contains(slot.getAlphaName())) return null;
+                    if (key.equals(slot.getAlphaName())) {
+                        if (selected != null || decl.getOpcode() != Opcode.GENERICRELDECL) return null;
+                        selected = decl;
+                    } else if (containsBindingReference(relation, slot.getAlphaName())) {
+                        correlated = true;
+                    }
+                }
+            }
+        }
+        return correlated ? selected : null;
+    }
+
+    private static EGraphNode guardedMembershipDomain(EGraphNode domain,
+            List<EGraphNode> guards, String key) {
+        for (var it = guards.iterator(); it.hasNext();) {
+            var term = it.next();
+            if (!containsBindingReference(term, key)) continue;
+            if (!isPositiveSourceMembership(term)
+                    || term.getChildren().get(0).getOpcode() != Opcode.VARIABLE
+                    || !key.equals(term.getChildren().get(0).getAlphaName())) return null;
+            var filter = term.getChildren().get(1);
+            if (containsBindingReference(filter, key)
+                    || !EGraphNode.isProjectedMembershipSubdomain(filter, domain))
+                return null;
+            domain = filter;
+            it.remove();
+        }
+        return domain;
+    }
+
+    private static EGraphNode retainMembershipPrefix(List<EGraphNode> prefix,
+            EGraphNode selected, String key, EGraphNode result) {
+        for (int i = prefix.size() - 1; i >= 0; i--) {
+            var owner = prefix.get(i);
+            var children = owner.getChildren();
+            var kept = new ArrayList<EGraphNode>();
+            for (var decl : children.subList(0, children.size() - 1)) {
+                if (decl != selected) {
+                    kept.add(decl);
+                } else if (decl.getChildren().size() > 2) {
+                    var reduced = copyShallow(decl, decl.getOpcode());
+                    reduced.addNormalizedChild(decl.getChildren().get(0));
+                    for (var slot : decl.getChildren().subList(1, decl.getChildren().size()))
+                        if (!key.equals(slot.getAlphaName())) reduced.addNormalizedChild(slot);
+                    kept.add(reduced);
+                }
+            }
+            if (!kept.isEmpty()) {
+                var quantifier = copyShallow(owner, owner.getOpcode());
+                kept.forEach(quantifier::addNormalizedChild);
+                quantifier.addNormalizedChild(result);
+                result = quantifier;
+            }
+        }
+        return result;
+    }
+
+    private static boolean isPositiveSourceMembership(EGraphNode node) {
+        return node.getOpcode() == Opcode.IN && node.getChildren().size() == 2
+                && "BOP_IN".equals(node.getSourceName())
+                && "MIDDLENODE_BOP_IN".equals(node.getSourceType());
+    }
+
+    private static void collectUniversalGuards(EGraphNode guard, List<EGraphNode> terms) {
+        if (guard.getOpcode() == Opcode.AND && EGraphNode.hasBooleanRewriteAuthority(guard)) {
+            for (var child : guard.getChildren()) collectUniversalGuards(child, terms);
+        } else {
+            terms.add(guard);
+        }
+    }
+
     @LeanVerifiedRewrite("R0-BIND-002")
     private static EGraphNode eliminateSingleMembershipQuantifier(
             EGraphNode quantifier) {
@@ -3499,22 +4215,58 @@ public class NormalForm {
                 || isDisj(declaration.getOpcode())
                 || declaration.getChildren().size() != 2
                 || declaration.getChildren().get(1).getOpcode()
-                        != Opcode.VARIABLE
-                || (body.getOpcode() != Opcode.IN
-                        && body.getOpcode() != Opcode.NOT_IN)
-                || body.getChildren().size() != 2) {
-            return null;
-        }
-        String expectedComparisonName = body.getOpcode() == Opcode.IN
-                ? "BOP_IN" : "BOP_NOT_IN";
-        if (!expectedComparisonName.equals(body.getSourceName())
-                || !("MIDDLENODE_" + expectedComparisonName).equals(
-                        body.getSourceType())) {
-            return null;
-        }
+                        != Opcode.VARIABLE) return null;
         EGraphNode binder = declaration.getChildren().get(1);
+        DomainDescriptor domain = domainDescriptor(declaration.getChildren().get(0));
+        if (domain.domain == null) return null;
+        EGraphNode effectiveDomain = domain.domain;
+        // For a singleton, membership in S narrows D to S. A universal
+        // uses the guard as an antecedent; an existential uses a conjunct.
+        boolean universalGuard = quantifierOpcode == Opcode.FORALL
+                && (body.getOpcode() == Opcode.IMPLIES || body.getOpcode() == Opcode.OR);
+        boolean witnessGuard = quantifierOpcode != Opcode.FORALL && body.getOpcode() == Opcode.AND;
+        if (domain.cardinality == Cardinality.ONE && (universalGuard || witnessGuard)
+                && body.getChildren().size() == 2 && EGraphNode.hasBooleanRewriteAuthority(body)) {
+            var terms = body.getChildren();
+            for (int g = 0; g < (body.getOpcode() == Opcode.IMPLIES ? 1 : 2); g++) {
+                var guard = terms.get(g);
+                var op = body.getOpcode() == Opcode.OR ? Opcode.NOT_IN : Opcode.IN;
+                var guardParts = new ArrayList<EGraphNode>();
+                if (body.getOpcode() == Opcode.IMPLIES) collectUniversalGuards(guard, guardParts);
+                else guardParts.add(guard);
+                var narrowed = domain.domain;
+                for (var part : guardParts) {
+                    if (part.getOpcode() != op || !isSourceMembership(part)
+                            || part.getChildren().get(0).getOpcode() != Opcode.VARIABLE
+                            || !Objects.equals(bindingKey(binder), bindingKey(part.getChildren().get(0)))) {
+                        narrowed = null;
+                        break;
+                    }
+                    narrowed = EGraphNode.intersectClosedMembershipGuard(
+                            quantifier, narrowed, part.getChildren().get(1));
+                    if (narrowed == null) break;
+                }
+                if (narrowed == null) continue;
+                effectiveDomain = narrowed;
+                body = terms.get(1-g);
+                break;
+            }
+        }
+        boolean negatedMembership = body.getOpcode() == Opcode.NOT
+                && body.getChildren().size() == 1 && EGraphNode.hasBooleanRewriteAuthority(body);
+        if (negatedMembership) body = body.getChildren().get(0);
+        if ((body.getOpcode() != Opcode.IN
+                        && body.getOpcode() != Opcode.NOT_IN)
+                || !isSourceMembership(body)) {
+            return null;
+        }
         EGraphNode compared = body.getChildren().get(0);
         EGraphNode memberSet = body.getChildren().get(1);
+        // Closed signature observations also have a normal form for their
+        // conjunctive and negated spellings. Keep other guarded observations
+        // in the common quantified form used by implicational and IFF bodies.
+        if (effectiveDomain != domain.domain && memberSet.getOpcode() != Opcode.PRIME
+                && !EGraphNode.isClosedSignatureIntersection(memberSet)) return null;
         String binderKey = bindingKey(binder);
         if (binderKey == null || compared.getOpcode() != Opcode.VARIABLE
                 || !binderKey.equals(bindingKey(compared))
@@ -3523,19 +4275,20 @@ public class NormalForm {
                 || containsBindingReference(memberSet, binderKey)) {
             return null;
         }
-        DomainDescriptor domain = domainDescriptor(
-                declaration.getChildren().get(0));
-        if (domain.domain == null) {
-            return null;
-        }
         return EGraphNode.parserCertifiedMembershipQuantifierElimination(
                 quantifier,
                 quantifierOpcode,
                 domain.cardinality,
                 compared.getEClassRef(),
-                domain.domain.getEClassRef(),
+                effectiveDomain.getEClassRef(),
                 memberSet.getEClassRef(),
-                body.getOpcode() == Opcode.IN);
+                (body.getOpcode() == Opcode.IN) != negatedMembership);
+    }
+
+    private static boolean isSourceMembership(EGraphNode node) {
+        String name = node.getOpcode() == Opcode.IN ? "BOP_IN" : "BOP_NOT_IN";
+        return node.getChildren().size() == 2 && name.equals(node.getSourceName())
+                && ("MIDDLENODE_" + name).equals(node.getSourceType());
     }
 
     private static boolean containsBindingReference(
@@ -3864,7 +4617,7 @@ public class NormalForm {
                         + ":" + qv.getCardinality()
                         + ":" + normalizeType(varType)
                         + "@" + bindingPath);
-                var frame=retainDeclarationFrame(qv, qv, relDecl, candidate, i - 1, sourceDomain);
+                var frame=retainDeclarationFrame(null, qv, qv, relDecl, candidate, i - 1, sourceDomain);
                 checkUnusedBindingProjection(relDecl, candidate, i - 1, qv);
                 candidateCopy.setAlphaName(alphaName);
                 if(frame!=null)candidateCopy.currentDeclarationSlot=new CurrentDeclarationSlot(this,candidateCopy,frame);
@@ -4067,7 +4820,7 @@ public class NormalForm {
                 return false;
             }
             DomainDescriptor domain = domainDescriptor(child.getChildren().get(0));
-            if (hasEmptyAdmissibleBindingSet(domain)) {
+            if (hasEmptyAdmissibleBindingSet(child, domain)) {
                 return false;
             }
             for (int index = 1; index < child.getChildren().size(); index++) {
@@ -4095,7 +4848,7 @@ public class NormalForm {
         for (QuantiVar binding : enclosing) {
             if (normalizeType(binding.getTypeName()).equals(required)
                     && normalizeType(binding.getCarrierTypeName()).equals(required)
-                    && cardinalityGuaranteesNonempty(binding.getCardinality())) {
+                    && !sourceNonemptySlots(binding).isEmpty()) {
                 return true;
             }
         }
@@ -4127,6 +4880,7 @@ public class NormalForm {
 
     @LeanVerifiedRewrite("R0-BIND-001")
     private RelDeclResult prenexRelDecl(
+            Object quantifierOccurrence,
             Opcode quantifierOpcode,
             EGraphNode relDecl,
             Map<String, QuantiVar> env,
@@ -4149,7 +4903,7 @@ public class NormalForm {
         DomainDescriptor domain = domainDescriptor(normalizedTypeEGraph);
         List<QuantiVar> quantiVars = new ArrayList<>();
         Quantifier quantifier = quantifierOf(quantifierOpcode, negated);
-        if (hasEmptyAdmissibleBindingSet(domain)) {
+        if (hasEmptyAdmissibleBindingSet(relDecl, domain)) {
             return new RelDeclResult(quantiVars, emptyDomainValue(quantifier));
         }
         boolean disj = isDisj(relDecl.getOpcode());
@@ -4179,7 +4933,7 @@ public class NormalForm {
             qv.setDeBruijnKey(deBruijnBase + "#" + (i - 1) + ":" + qv.getCardinality()
                     + ":" + normalizeType(varType));
             QuantiVar representative = parameterDecl ? qv : slots.bind(qv);
-            var frame = retainDeclarationFrame(representative, qv, relDecl, candidate, i - 1, sourceDomain);
+            var frame = retainDeclarationFrame(quantifierOccurrence, representative, qv, relDecl, candidate, i - 1, sourceDomain);
             if (frame != null) issuedDomainLowerings.put(frame, guardedDomain);
             checkUnusedBindingProjection(relDecl, candidate, i - 1, representative);
             if (representative == qv) {
@@ -4263,7 +5017,7 @@ public class NormalForm {
             }
             EGraphNode normalizedDomain = removeEndNodes(
                     toNNF(cloneEGraph(child.getChildren().get(0)), false));
-            if (hasEmptyAdmissibleBindingSet(domainDescriptor(normalizedDomain))) {
+            if (hasEmptyAdmissibleBindingSet(child, domainDescriptor(normalizedDomain))) {
                 return emptyDomainValue(quantifier);
             }
         }
@@ -4320,8 +5074,8 @@ public class NormalForm {
      * adapter boundary. Algebraic A/C/I normalization deliberately remains
      * after the certification snapshot and requires its own law evidence.
      */
-    private Map<String, QuantiVar> guardedBindingFacts() {
-        Map<String, QuantiVar> result = new HashMap<>();
+    private Map<String, List<ResolvedBindingOrigins.Slot>> guardedBindingFacts() {
+        Map<String, List<ResolvedBindingOrigins.Slot>> result = new HashMap<>();
         addGuardedBindingFacts(result, params);
         addGuardedBindingFacts(result, inheritedQuantiVars);
         addGuardedBindingFacts(result, phaseLocalVariables());
@@ -4337,15 +5091,40 @@ public class NormalForm {
         return result;
     }
 
-    private static void addGuardedBindingFacts(
-            Map<String, QuantiVar> target,
+    private NormalForm bindingParent() {
+        if (lexicalParent != null) {
+            for (var authority : lexicalParent.temporalReferenceAuthorities.values()) {
+                for (var child : authority.children) if (child == this) return lexicalParent;
+            }
+        }
+        return null;
+    }
+
+    private List<ResolvedBindingOrigins.Slot> sourceNonemptySlots(QuantiVar variable) {
+        var origins = new ArrayList<ResolvedBindingOrigins.Slot>();
+        for (DeclarationFrame frame : variable.getDeclarationFrames()) {
+            if (frame.variable != variable || frame.parsedBinding == null
+                    || frame.cardinality != variable.getCardinality()
+                    || !(frame.cardinality == Cardinality.ONE && frame.parsedBinding.authorizesOne()
+                      || frame.cardinality == Cardinality.SOME && frame.parsedBinding.authorizesSome())) continue;
+            for (NormalForm phase = this; phase != null; phase = phase.bindingParent()) {
+                if (phase == frame.owner && phase.issuedDeclarationOrigins.get(frame) == frame.sourceOrigin) {
+                    origins.add(frame.parsedBinding);
+                    break;
+                }
+            }
+        }
+        return origins;
+    }
+
+    private void addGuardedBindingFacts(
+            Map<String, List<ResolvedBindingOrigins.Slot>> target,
             List<QuantiVar> variables) {
         for (QuantiVar variable : variables) {
-            target.put(variable.getName(), variable);
-            target.put(variable.getDeBruijnKey(), variable);
-            for (String original : variable.getOriginalNames()) {
-                target.putIfAbsent(original, variable);
-            }
+            var origins = sourceNonemptySlots(variable);
+            target.put(variable.getName(), origins);
+            target.put(variable.getDeBruijnKey(), origins);
+            for (String original : variable.getOriginalNames()) target.putIfAbsent(original, origins);
         }
     }
 
@@ -4367,6 +5146,67 @@ public class NormalForm {
             children.add(eliminatePrePrenexMembership(child));
         }
         node.setNormalizedChildren(children);
+        return LocalQuantifierRules.normalize(factorCommonUniversalWitness(node));
+    }
+
+    private record SourceAtomQuantifier(EGraphNode declaration, String slot,
+            is.fivefivefive.ACGN.alloy.SigSymbol signature, EGraphNode body) { }
+
+    private static SourceAtomQuantifier sourceAtomQuantifier(EGraphNode node, Opcode opcode) {
+        var parts = node.getChildren();
+        if (node.getOpcode() != opcode || parts.size() != 2
+                || !EGraphNode.hasParserQuantifierSourceAuthority(node, opcode)
+                || !EGraphNode.hasBooleanFormulaType(node)
+                || !EGraphNode.hasBooleanFormulaType(parts.get(1))) return null;
+        var decl = parts.get(0);
+        if (decl.getOpcode() != Opcode.GENERICRELDECL || decl.getChildren().size() != 2) return null;
+        var domain = domainDescriptor(decl.getChildren().get(0));
+        var slot = decl.getChildren().get(1);
+        if (domain.cardinality != Cardinality.ONE || domain.domain == null
+                || domain.domain.authenticatedSignature() == null || slot.getOpcode() != Opcode.VARIABLE
+                || !slot.getChildren().isEmpty() || slot.getAlphaName() == null
+                || !slot.getAlphaName().startsWith("@bind:") || slot.getExactAlloyType() == null
+                || !slot.getExactAlloyType().sameOccurrenceEvidenceAs(domain.domain.getExactAlloyType())) return null;
+        return new SourceAtomQuantifier(decl, slot.getAlphaName(), domain.domain.authenticatedSignature(), parts.get(1));
+    }
+
+    /** A temporal REF can carry an outer binding in its separate phase body. */
+    private static boolean independentSourceConjunct(EGraphNode node, List<String> slots) {
+        if (node.getOpcode() == Opcode.REF || node.getOpcode() == Opcode.SHADOW
+                || node.getOpcode() == Opcode.VARIABLE && slots.contains(bindingKey(node))) return false;
+        for (var child : node.getChildren())
+            if (!independentSourceConjunct(child, slots)) return false;
+        return true;
+    }
+
+    /** (all x:D | Q) and (all x:D | some y:E | P) share x's domain even when it is empty. */
+    @LeanVerifiedRewrite("R0-STRUCT-002")
+    private static EGraphNode factorCommonUniversalWitness(EGraphNode node) {
+        var terms = node.getChildren();
+        if (node.getOpcode() != Opcode.AND || terms.size() != 2
+                || !EGraphNode.hasBooleanRewriteAuthority(node)) return node;
+        for (int side = 0; side < 2; side++) {
+            var constant = sourceAtomQuantifier(terms.get(side), Opcode.FORALL);
+            var outer = sourceAtomQuantifier(terms.get(1 - side), Opcode.FORALL);
+            if (constant == null || outer == null
+                    || !constant.signature.isSameParserSignatureAs(outer.signature)) continue;
+            var witness = sourceAtomQuantifier(outer.body, Opcode.EXISTS);
+            if (witness == null || !independentSourceConjunct(constant.body,
+                    List.of(constant.slot, outer.slot, witness.slot))
+                    || !containsBindingReference(witness.body, outer.slot)
+                    || !containsBindingReference(witness.body, witness.slot)) continue;
+            // Alpha renaming has already given all three source slots distinct lexical names.
+            var conjunction = copyShallow(node, Opcode.AND);
+            conjunction.addNormalizedChild(witness.body);
+            conjunction.addNormalizedChild(constant.body);
+            var exists = copyShallow(outer.body, Opcode.EXISTS);
+            exists.addNormalizedChild(witness.declaration);
+            exists.addNormalizedChild(conjunction);
+            var universal = copyShallow(terms.get(1 - side), Opcode.FORALL);
+            universal.addNormalizedChild(outer.declaration);
+            universal.addNormalizedChild(exists);
+            return universal;
+        }
         return node;
     }
 
@@ -4376,7 +5216,7 @@ public class NormalForm {
     })
     private static EGraphNode normalizeGuardedSourceRules(
             EGraphNode node,
-            Map<String, QuantiVar> bindings) {
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         if (node == null) {
             return null;
         }
@@ -4794,7 +5634,7 @@ public class NormalForm {
     private static EGraphNode normalizeRelationalUnaryAndIdentityRules(
             EGraphNode node,
             List<EGraphNode> rewritten,
-            Map<String, QuantiVar> bindings) {
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         if ((node.getOpcode() == Opcode.SOME
                         || node.getOpcode() == Opcode.NO)
                 && rewritten.size() == 1) {
@@ -5228,14 +6068,14 @@ public class NormalForm {
 
     private static boolean isStaticallyNonemptySet(
             EGraphNode node,
-            Map<String, QuantiVar> bindings) {
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         if (node == null) {
             return false;
         }
         if (node.getOpcode() != Opcode.VARIABLE) {
             return false;
         }
-        QuantiVar variable = bindings.get(node.getAlphaName());
+        var variable = bindings.get(node.getAlphaName());
         if (variable == null) {
             variable = bindings.get(node.getSourceName());
         }
@@ -5245,12 +6085,7 @@ public class NormalForm {
         if (variable == null) {
             return false;
         }
-        Cardinality cardinality = variable.getCardinality();
-        return cardinalityGuaranteesNonempty(cardinality);
-    }
-
-    private static boolean cardinalityGuaranteesNonempty(Cardinality cardinality) {
-        return cardinality == Cardinality.ONE || cardinality == Cardinality.SOME;
+        return node.getChildren().isEmpty() && node.parsedBinding() != null && variable.contains(node.parsedBinding());
     }
 
     private static String primitiveVarType(String type) {
@@ -5295,17 +6130,139 @@ public class NormalForm {
                 && normalizeType(primitiveDomain).equals(normalizeType(primitiveType));
     }
 
+    private static void collectSharedPhaseReads(EGraphNode node, Set<Long> seen, Set<Long> shared) {
+        long ref = node.temporalReferenceAuthorityId();
+        if (ref > 0 && !seen.add(ref)) shared.add(ref);
+        for (var child : node.getChildren()) collectSharedPhaseReads(child, seen, shared);
+    }
+
+    private EGraphNode normalizeSourcePhases(EGraphNode node, Set<Long> shared, EGraphNode binder) {
+        if (node.getOpcode() == Opcode.REF) return shared.contains(node.temporalReferenceAuthorityId())
+                ? node : normalizeNextObservation(node, binder);
+        List<EGraphNode> children = node.getChildren();
+        EGraphNode copy = null;
+        for (int i = 0; i < children.size(); i++) {
+            var child = children.get(i);
+            var normalized = normalizeSourcePhases(child, shared,
+                    i == children.size() - 1 && isQuantifierNode(node) ? node
+                            : EGraphNode.hasBooleanRewriteAuthority(node) ? binder : null);
+            if (child != normalized && copy == null) {
+                copy = copyShallow(node, node.getOpcode());
+                children.subList(0, i).forEach(copy::addNormalizedChild);
+            }
+            if (copy != null) copy.addNormalizedChild(normalized);
+        }
+        return moveStaticUniversals(copy != null ? copy : node, shared);
+    }
+
+    @LeanVerifiedRewrite("R0-TEMP-001")
+    private EGraphNode normalizeNextObservation(EGraphNode ref, EGraphNode binder) {
+        var authority = temporalReferenceAuthorities.get(ref.temporalReferenceAuthorityId());
+        if (authority == null || authority.children.size() != 1
+                || authority.children.get(0).temporalOp != TemporalOp.AFTER) return ref;
+        var root = authority.children.get(0).matrixEGraphRoot;
+        if (root.getOpcode() != Opcode.TEMPORALROOT || root.getChildren().size() != 1) return ref;
+        var test = root.getChildren().get(0);
+        if (!EGraphNode.hasBooleanFormulaType(test)) return ref;
+        var operands = test.getChildren();
+        int receiver = switch (test.getOpcode()) {
+            case SOME, NO, ONE, LONE -> 0;
+            case IN, NOT_IN -> 1;
+            default -> -1;
+        };
+        if (receiver < 0 || operands.size() != receiver + 1) return ref;
+        if (receiver == 0) {
+            String spelling = "UNOPF_" + test.getOpcode().name();
+            if (!spelling.equals(test.getSourceName()) || !("MIDDLENODE_" + spelling).equals(test.getSourceType()))
+                return ref;
+        } else if (!isSourceMembership(test) || !isDirectCapturedVariable(operands.get(0), binder)) return ref;
+        var relation = operands.get(receiver);
+        var signature = relation.authenticatedSignature();
+        // Do not introduce a primed leaf for a state-independent signature.
+        if (signature == null || !signature.isParserVariableSignature()) return ref;
+        var prime = EGraphNode.inOwningArena(ref, ref.getId(), Opcode.PRIME, List.of(),
+                false, 1, false, Metatype.SET, ref.getSemanticProfile());
+        prime.setSourceName("UNOPE_PRIME");
+        prime.setSourceType("MIDDLENODE_UNOPE_PRIME");
+        prime.setExactAlloyType(relation.getExactAlloyType());
+        prime.preserveSourceOccurrenceLineageFrom(ref);
+        prime.addNormalizedChild(relation);
+        var result = copyShallow(test, test.getOpcode());
+        if (receiver == 1) result.addNormalizedChild(operands.get(0));
+        result.addNormalizedChild(prime);
+        return result;
+    }
+
+    private static boolean isDirectCapturedVariable(EGraphNode read, EGraphNode binder) {
+        if (binder == null || read.getOpcode() != Opcode.VARIABLE || !read.getChildren().isEmpty()
+                || read.getSemanticIdentity() == null || !read.getSemanticIdentity().equals(read.getAlphaName())
+                || read.getExactAlloyType() == null || !read.getExactAlloyType().hasParserAuthenticatedAncestry())
+            return false;
+        for (var decl : binder.getChildren()) {
+            if (!isRelDecl(decl.getOpcode())) continue;
+            var parts = decl.getChildren();
+            for (int i = 1; i < parts.size(); i++) {
+                var binding = parts.get(i);
+                if (binding.getOpcode() == Opcode.VARIABLE
+                        && read.getSemanticIdentity().equals(binding.getSemanticIdentity())
+                        && read.getExactAlloyType().sameOccurrenceEvidenceAs(binding.getExactAlloyType())) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Move the original declarations before alpha-renaming. Never mutate a phase
+        reached by another occurrence (for example, a substituted let). */
+    @LeanVerifiedRewrite("R0-BIND-003")
+    private EGraphNode moveStaticUniversals(EGraphNode node, Set<Long> shared) {
+        var parts = node.getChildren();
+        if (node.getOpcode() != Opcode.FORALL || parts.size() < 2
+                || !EGraphNode.hasBooleanFormulaType(node)
+                || !EGraphNode.hasParserQuantifierSourceAuthority(node, Opcode.FORALL)) return node;
+        int body = parts.size() - 1;
+        var ref = parts.get(body);
+        var authority = temporalReferenceAuthorities.get(ref.temporalReferenceAuthorityId());
+        if (authority == null || shared.contains(ref.temporalReferenceAuthorityId())
+                || authority.children.size() != 1 || authority.children.get(0).temporalOp != TemporalOp.ALWAYS)
+            return node;
+        for (var decl : parts.subList(0, body)) {
+            if ((decl.getOpcode() != Opcode.GENERICRELDECL && decl.getOpcode() != Opcode.DISJ)
+                    || decl.getChildren().size() < 2
+                    || decl.getChildren().stream().skip(1).anyMatch(v -> v.getOpcode() != Opcode.VARIABLE)) return node;
+            var domain = domainDescriptor(decl.getChildren().get(0));
+            var sig = domain.domain == null ? null : domain.domain.authenticatedSignature();
+            if (domain.cardinality != Cardinality.ONE || sig == null || sig.isParserVariableSignature()) return node;
+        }
+        var phase = authority.children.get(0);
+        phase.requireMutable();
+        var root = phase.matrixEGraphRoot;
+        if (root.getOpcode() != Opcode.TEMPORALROOT || root.getChildren().size() != 1) return node;
+        var moved = copyShallow(node, Opcode.FORALL);
+        parts.subList(0, body).forEach(moved::addNormalizedChild);
+        moved.addNormalizedChild(root.getChildren().get(0));
+        root.setNormalizedChildren(List.of(moved));
+        return ref;
+    }
+
     private static DomainDescriptor domainDescriptor(EGraphNode typeEGraph) {
         if (typeEGraph == null) {
-            return new DomainDescriptor(null, Cardinality.ONE);
+            return new DomainDescriptor(null, Cardinality.ONE, false);
         }
         Cardinality cardinality = cardinalityOf(typeEGraph.getOpcode());
         if (cardinality != null && typeEGraph.getChildren().size() == 1) {
-            return new DomainDescriptor(typeEGraph.getChildren().get(0), cardinality);
+            return new DomainDescriptor(typeEGraph.getChildren().get(0), cardinality, true);
         }
-        // Alloy declaration domains default to exactly one value. Explicit
-        // set/lone/some/one wrappers above override this source-language default.
-        return new DomainDescriptor(typeEGraph, Cardinality.ONE);
+        // Alloy defaults an undecorated, resolved unary domain to ONE. A relation
+        // of larger arity ranges over sets of tuples and can be empty.
+        var exact = typeEGraph.getExactAlloyType();
+        boolean relation = exact != null
+                && (exact.kind() == is.fivefivefive.ACGN.alloy.ExactAlloyType.Kind.RELATION
+                        || exact.kind() == is.fivefivefive.ACGN.alloy.ExactAlloyType.Kind.EMPTY_RELATION);
+        Cardinality bare = relation && exact.relationArity() > 1 ? Cardinality.SET : Cardinality.ONE;
+        boolean unary = relation && exact.relationArity() == 1
+                || exact != null && exact.kind() == is.fivefivefive.ACGN.alloy.ExactAlloyType.Kind.INT
+                || isNone(typeEGraph);
+        return new DomainDescriptor(typeEGraph, bare, unary || bare == Cardinality.SET);
     }
 
     private static String primitiveDomainName(EGraphNode typeEGraph) {
@@ -5339,8 +6296,10 @@ public class NormalForm {
         return EGraphNode.isSetConstant(node, "none");
     }
 
-    private static boolean hasEmptyAdmissibleBindingSet(DomainDescriptor domain) {
-        if (domain == null || !isStaticallyEmptySet(domain.domain)) {
+    private static boolean hasEmptyAdmissibleBindingSet(EGraphNode declaration, DomainDescriptor domain) {
+        if (domain == null || !domain.knownMultiplicity || !isStaticallyEmptySet(domain.domain)
+                || declaration.getChildren().stream().skip(1).noneMatch(slot ->
+                        slot.getOpcode() == Opcode.VARIABLE && slot.getChildren().isEmpty())) {
             return false;
         }
         return domain.cardinality == Cardinality.SOME
@@ -5515,10 +6474,19 @@ public class NormalForm {
             return rewritten;
         }
         Opcode dual = negated ? dualOpcode(opcode) : opcode;
+        if (negated && (opcode == Opcode.SOME || opcode == Opcode.NO)
+                && (dual == Opcode.SOME || dual == Opcode.NO) && node.getChildren().size() == 1
+                && ("UNOPF_" + opcode).equals(node.getSourceName())
+                && ("MIDDLENODE_UNOPF_" + opcode).equals(node.getSourceType())
+                && EGraphNode.isExactRelationNode(node.getChildren().get(0))) {
+            return EGraphNode.buildDerivedRelationCardinality(node, dual, node.getChildren().get(0).getEClassRef());
+        }
         if (dual != null) {
             EGraphNode rewritten = copyShallow(node, dual);
-            if ((opcode == Opcode.IN && dual == Opcode.NOT_IN) || (opcode == Opcode.NOT_IN && dual == Opcode.IN))
+            if ((opcode == Opcode.IN && dual == Opcode.NOT_IN) || (opcode == Opcode.NOT_IN && dual == Opcode.IN)) {
                 rewritten.domainGuardOrigin = node.domainGuardOrigin;
+                rewritten.preserveMembershipDerivationFrom(node);
+            }
             for (EGraphNode child : node.getChildren()) {
                 EGraphNode rewrittenChild = toNNF(child, negated && dualNegatesChildren(opcode));
                 if (rewrittenChild != null) {
@@ -5789,7 +6757,7 @@ public class NormalForm {
         return synthetic;
     }
 
-    private static EGraphNode copyShallow(EGraphNode source, Opcode opcode) {
+    static EGraphNode copyShallow(EGraphNode source, Opcode opcode) {
         boolean sameOpcode = source.getOpcode() == opcode;
         EGraphNode copy = EGraphNode.inOwningArena(
                 source,
@@ -5835,11 +6803,12 @@ public class NormalForm {
             // intentionally revoke reserved built-in authority.
             copy.preserveSemanticIdentityFrom(source);
             copy.preserveParserSignatureEvidenceFrom(source);
+            copy.preserveMembershipDerivationFrom(source);
         }
         return copy;
     }
 
-    private static EGraphNode copyQuantifierShallow(EGraphNode source, Opcode opcode) {
+    static EGraphNode copyQuantifierShallow(EGraphNode source, Opcode opcode) {
         if (source.getOpcode() == opcode) {
             return copyShallow(source, opcode);
         }
@@ -5856,6 +6825,16 @@ public class NormalForm {
         copy.setSourceType(source.getSourceType());
         copy.setSourceOrigin(source.getSourceOrigin());
         copy.setExactAlloyType(source.getExactAlloyType());
+        // The NNF dual keeps the original declaration layout. Keep its proven
+        // quantifier shape available to the same rules as the explicit spelling.
+        String before = EGraphNode.quantifierSourcePrefix(source.getOpcode());
+        String after = EGraphNode.quantifierSourcePrefix(opcode);
+        if (after != null && EGraphNode.hasBooleanFormulaType(source)
+                && EGraphNode.hasParserQuantifierSourceAuthority(source, source.getOpcode())) {
+            String name = after + source.getSourceName().substring(before.length());
+            copy.setSourceName(name);
+            copy.setSourceType("MIDDLENODE_" + name);
+        }
         return copy;
     }
 
@@ -6407,7 +7386,12 @@ public class NormalForm {
         private final EGraphNode domain;
         private final Cardinality cardinality;
 
-        private DomainDescriptor(EGraphNode domain, Cardinality cardinality) {
+        // A legacy bare domain without width metadata can still be represented,
+        // but cannot authorize an empty-binding reduction.
+        private final boolean knownMultiplicity;
+
+        private DomainDescriptor(EGraphNode domain, Cardinality cardinality, boolean knownMultiplicity) {
+            this.knownMultiplicity = knownMultiplicity;
             this.domain = domain;
             this.cardinality = cardinality == null ? Cardinality.SET : cardinality;
         }

@@ -95,6 +95,21 @@ public final class LocalOwnerTraceTest {
         if(a.getString("metricVersion").equals("typed-fast-distance-v34-retained-native-decisions")
                 &&b.getString("metricVersion").equals("typed-fast-distance-v35-original-owner-phase-order"))
             a.put("metricVersion",b.getString("metricVersion"));
+        boolean fastBinderUpdate = List.of("typed-fast-distance-v40-dependent-multiplicity-alignment",
+                "typed-fast-distance-v41-source-binder-presentations",
+                "typed-fast-distance-v42-source-checked-binder-replay",
+                "typed-fast-distance-v43-temporal-declaration-presentations",
+                "typed-fast-distance-v44-dependent-declaration-scope",
+                "typed-fast-distance-v45-dependent-range-edits").contains(a.getString("metricVersion"))
+                && b.getString("metricVersion").equals("typed-fast-distance-v46-source-ordered-wide-binders");
+        boolean certifiedBinderUpdate = List.of("certified-fast-rewrite-repair-distance-v25-retained-phase-representation",
+                "certified-fast-rewrite-repair-distance-v26-source-binder-presentations",
+                "certified-fast-rewrite-repair-distance-v27-source-checked-binder-replay",
+                "certified-fast-rewrite-repair-distance-v28-temporal-declaration-presentations",
+                "certified-fast-rewrite-repair-distance-v29-dependent-declaration-scope",
+                "certified-fast-rewrite-repair-distance-v30-dependent-range-edits").contains(a.getString("metricVersion"))
+                && b.getString("metricVersion").equals("certified-fast-rewrite-repair-distance-v31-source-ordered-wide-binders");
+        if (fastBinderUpdate || certifiedBinderUpdate) a.put("metricVersion", b.getString("metricVersion"));
         if(!a.getString("metricVersion").equals(b.getString("metricVersion"))) {
             check(List.of("certified-fast-rewrite-repair-distance-v18-retained-native-decisions",
                             "certified-fast-rewrite-repair-distance-v19-temporal-edge-charge",
@@ -105,7 +120,11 @@ public final class LocalOwnerTraceTest {
                     && List.of("certified-fast-rewrite-repair-distance-v22-typed-skeleton-reconstruction",
                             "certified-fast-rewrite-repair-distance-v23-executed-typed-splice",
                             "certified-fast-rewrite-repair-distance-v24-no-identity-edge-redirection",
-                            "certified-fast-rewrite-repair-distance-v25-retained-phase-representation").contains(b.getString("metricVersion")),
+                            "certified-fast-rewrite-repair-distance-v25-retained-phase-representation",
+                            "certified-fast-rewrite-repair-distance-v28-temporal-declaration-presentations",
+                            "certified-fast-rewrite-repair-distance-v29-dependent-declaration-scope",
+                            "certified-fast-rewrite-repair-distance-v30-dependent-range-edits",
+                            "certified-fast-rewrite-repair-distance-v31-source-ordered-wide-binders").contains(b.getString("metricVersion")),
                     "explicit certified metric version transition");
             a.put("metricVersion",b.getString("metricVersion"));
         }
@@ -253,13 +272,13 @@ public final class LocalOwnerTraceTest {
                         check(e.getJSONArray("fastActions").similar(e.getJSONArray("certifiedActions")),"paid/zero declaration and matrix action ordering");
                     }
                     if(args.length>3){var old=new JSONObject(Files.readString(Path.of(args[3]).resolve(name)));check(old.getJSONObject("identity").similar(row),"same-identity family transition");var transport=new JSONObject();for(String arm:List.of("fast","certified")) {
-                        if(row.getString("id").equals("dependent")&&arm.equals("certified")) {
-                            check(old.getJSONObject(arm).getInt("distance")==41&&record.getJSONObject(arm).getInt("distance")==40,"explicit dependent certificate path repair");
+                        if(row.getString("id").equals("dependent") && arm.equals("certified") && old.getJSONObject(arm).getInt("distance")==41) {
+                            check(record.getJSONObject(arm).getInt("distance")==40,"explicit dependent certificate path repair");
                             transport.put(arm,"original domain chain certificate added; full old/new receipts retained");
                         } else transport.put(arm,sameExecution(old.getJSONObject(arm),record.getJSONObject(arm)));
                     }Files.writeString(out.resolve("transport-"+index+"-"+direction+".json"),transport.toString(),StandardOpenOption.CREATE_NEW);}
                     if(index==0){check(ft.distance()==30&&ct.distance()==30,"actual30 unchanged");if(direction==0){var groups=e.getJSONArray("constructionEndpoints").getJSONObject(0).getJSONObject("localOwnerCorrespondence").getJSONArray("owners").getJSONObject(0).getJSONArray("orderedDeclarations");check(groups.length()==3,"three original declaration groups, not a grouped tuple surrogate");corrupt(a,b,ft,ct,e);}}
-                    if(row.getString("id").contains("7Xiq")&&direction==0){check(ft.distance()==51&&ct.distance()==51,"7Xiq51 preserved");corruptCall(ft,ct);}
+                    if(row.getString("id").contains("7Xiq")&&direction==0){check(ft.distance()==58&&ct.distance()==58,"v42 distance for the 7Xiq incident");corruptCall(ft,ct);}
                     check(!e.getBoolean("complete")&&!e.getBoolean("javaLeanCorrespondenceChecked"),"public boundary remains blocked");
                 }else Files.writeString(out.resolve(name),record.toString(),StandardOpenOption.CREATE_NEW);
                 results.put(new JSONObject().put("id",row.getString("id")).put("direction",direction).put("status",result.status()).put("reason",result.reason()).put("fast",ft.distance()).put("certified",ct.distance()));

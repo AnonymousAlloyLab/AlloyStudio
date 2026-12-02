@@ -99,7 +99,7 @@ public final class GuardedJoinOccurrenceReplayTest {
         adapted.requireRepairProjectionSources(p.a.normalizedForms()); var artifact=adapted.semanticArtifact();
         var proofs=artifact.guardedJoinConstructions(); check(proofs.size()==2,"two original JOIN constructions");
         var a=proofs.get(0); var b=proofs.get(1);
-        check(a!=b && a.sourceOccurrenceLineage()==b.sourceOccurrenceLineage(),"distinct proofs share ancestry");
+        check(a!=b && a.sourceOccurrenceLineage()!=b.sourceOccurrenceLineage(),"distinct source JOIN occurrences have independent lineage");
         check(!a.sourceOccurrenceCommitment().equals(b.sourceOccurrenceCommitment()) && !a.leftEndpoint().equals(b.leftEndpoint()),"distinct original source endpoints retained");
         check(a.source().structuralKey().equals(b.source().structuralKey()) && a.rightEndpoint().equals(b.rightEndpoint()),"complete typed/owner and realization agreement");
         for (var proof : proofs) {
@@ -111,9 +111,11 @@ public final class GuardedJoinOccurrenceReplayTest {
             reject(() -> DependentChainTheory.requireSoundFlattening(DependentChainKind.JOIN,
                     proof.source().leaves().stream().map(t -> t.type().relationType()).toList()),"whole-chain unary guard retained");
         }
-        reject(() -> a.requireOriginalMatches(original(p.a,b.sourceOccurrencePath()),b.sourceOccurrencePath()),"same-lineage cross-path substitution");
+        reject(() -> a.requireOriginalMatches(original(p.a,b.sourceOccurrencePath()),b.sourceOccurrencePath()),"cross-path substitution");
         var fibers=GuardedJoinSourceFiber.bind(artifact,p.a.normalizedForms());
-        check(fibers.size()==1 && fibers.values().iterator().next().premises().equals(proofs),"shared repaired node retains both original proofs");
+        check(fibers.size()==2 && fibers.values().stream().allMatch(f -> f.premises().size()==1)
+                && fibers.values().stream().flatMap(f -> f.premises().stream()).collect(java.util.stream.Collectors.toSet()).equals(Set.copyOf(proofs)),
+                "each original JOIN has its own repaired node and premise");
         for (var entry : fibers.entrySet()) entry.getValue().requireMatches(entry.getKey());
         var reversed=new ArrayList<>(proofs); Collections.reverse(reversed);
         check(GuardedJoinSourceFiber.bind(artifact.withGuardedJoinConstructions(reversed),p.a.normalizedForms()).values().iterator().next().target().structuralKey().equals(a.target().structuralKey()),"not arbitrary first-proof selection");
@@ -136,7 +138,7 @@ public final class GuardedJoinOccurrenceReplayTest {
         for (var row : List.of(new String[]{"classroom_fol","wdiLn4gC6q3bbYBad_inv3","inv3","7"},
                 new String[]{"classroom_fol","JoNXaXfKNJzGh3BFa_inv12","inv12","22"},
                 new String[]{"classroom_fol","SASEHD8jPo2HgsuoJ_inv14","inv14","27"},
-                new String[]{"coursesOld","xJnitBpFv9K74WNvf_inv14","inv14","49"},
+                new String[]{"coursesOld","xJnitBpFv9K74WNvf_inv14","inv14","35"},
                 new String[]{"classroom_fol","p3hJuKvQ3SpwKDZHa_inv12","inv12","26"})) {
             var pair=prepare(Files.readString(Path.of("classified-data",row[0],"both",row[1]+".als")),row[2],row[2]+"c");
             for(var q:List.of(pair,pair.reverse())) {

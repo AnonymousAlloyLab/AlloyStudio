@@ -132,6 +132,14 @@ public final class NativeRepairTrace {
 
     /** Fresh detached stores are built on every execution. Mutating json() cannot change authority. */
     public int replay(JSONObject program) {
+        try {
+            return replayProgram(program);
+        } catch (org.json.JSONException malformed) {
+            throw new ReplayValidationException("Malformed native repair program", malformed);
+        }
+    }
+
+    private int replayProgram(JSONObject program) {
         TraceResources.requireJson(program);
         verifyOrder(program);
         JSONObject expected=new JSONObject(retained);

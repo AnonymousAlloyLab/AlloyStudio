@@ -13,7 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from runtime_dependencies import JAR_FILES, REQUIRED_CLASSES, check_runtime
+from runtime_dependencies import JAR_FILES, REQUIRED_CLASSES, VENDOR_ENTRY_POINTS, check_runtime
 
 ENTRY_POINTS = ('EngineWorker.java', 'LiveFeedback.java', 'EngineSelfTest.java', 'BehaviorFeedback.java',
                 'ExerciseValidator.java', 'UploadInspector.java')
@@ -141,8 +141,7 @@ def compile_engine(root, *, output=None, compiler='javac'):
         if report.get('status') != 'PASS':
             raise BuildError('Bundled Java dependencies are missing, changed or unsafe. Restore vendor/acgn/lib and vendor/acgn/snapshot.json from the complete distribution.')
         entries = [root / 'engine/src/live' / name for name in ENTRY_POINTS]
-        # The sealed hierarchy also names a package-private class in this source.
-        entries.append(root / 'vendor/acgn/src/is/fivefivefive/CanDis/theory/EqualityCertificates.java')
+        entries.extend(root / 'vendor/acgn/src' / name for name in VENDOR_ENTRY_POINTS)
         if any(not path.is_file() or _linked(path) for path in entries):
             raise BuildError('Required Java engine sources are missing or unsafe. Restore the complete source checkout.')
         output.parent.mkdir(parents=True, exist_ok=True)

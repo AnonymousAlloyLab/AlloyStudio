@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from runtime_dependencies import ENGINE_CHECKS, JAR_FILES, check_runtime
+from runtime_dependencies import ENGINE_CHECKS, JAR_FILES, VENDOR_ENTRY_POINTS, check_runtime
 from execution_profile import resolve_profile
 from traffic_limits import validated_seconds
 from scripts.prepare_private_data import PreparationError, prepare
@@ -129,7 +129,7 @@ def setup(root, *, source_root=None, bundle=None, java_home=None, java=None):
                str(root / 'engine/src/live/EngineWorker.java'),
                str(root / 'engine/src/live/ExerciseValidator.java'),
                str(root / 'engine/src/live/UploadInspector.java'),
-               str(root / 'vendor/acgn/src/is/fivefivefive/CanDis/theory/EqualityCertificates.java')]
+               *(str(root / 'vendor/acgn/src' / name) for name in VENDOR_ENTRY_POINTS)]
     print('Building the Java engine...', flush=True)
     try:
         completed = subprocess.run(command, cwd=root, env=clean_environment(),

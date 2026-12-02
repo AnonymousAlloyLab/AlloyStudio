@@ -186,8 +186,8 @@ public final class LonePaidDeclarationShorterReplayTest {
         if(qs.size()==3) {
             check(qs.stream().map(q -> q.getQuantifier().name()).toList().equals(List.of("LONE","SOME","SOME")),
                     "LONE remains before both existential binders");
-            check(coordinates.get(0)==0 && coordinates.get(1)==2 && coordinates.get(2)==1,
-                    "only inner independent SOME coordinates exchange");
+            check(coordinates.get(0)==0 && coordinates.get(1)==1 && coordinates.get(2)==2,
+                    "selected declaration coordinates preserve LONE and both existential endpoints");
             check(descriptor.coordinates().get(0).exchangeClass()!=descriptor.coordinates().get(1).exchangeClass(),
                     "LONE retains a separate typed exchange class");
         }
@@ -240,7 +240,10 @@ public final class LonePaidDeclarationShorterReplayTest {
             if (mapping[i] >= 0) require(targets.add(mapping[i])
                     );
         }
-        check(Arrays.equals(mapping,reverse ? new int[]{2} : new int[]{-1,-1,0}), "archived scoped mapping");
+        int paidSlot = archived == null ? 1 : 2;
+        int[] expectedMapping = reverse ? new int[]{paidSlot} : new int[]{-1,-1,-1};
+        if (!reverse) expectedMapping[paidSlot] = 0;
+        check(Arrays.equals(mapping,expectedMapping), "source-linked scoped mapping");
         JSONObject receipt = phases.getJSONObject(0).getJSONObject("receipt");
         int matrix = checker(mapping).verify(a.matrix(),b.matrix(),receipt);
         check(matrix == 12, "shorter matrix12 independently replayed");
@@ -269,8 +272,8 @@ public final class LonePaidDeclarationShorterReplayTest {
         changedAdmission.getJSONArray("source").getJSONObject(0).put("admission","foreign domain");
         reject(() -> DeclarationReplay.verify(as,bs,changedAdmission),"foreign typed declaration premise rejected");
         JSONObject paid = arm.getJSONObject("selectedQuantifierCorrespondence");
-        check(paid.similar(reverse ? new JSONObject().put("0",2)
-                : new JSONObject().put("2",0)), "selected paid correspondence");
+        check(paid.similar(reverse ? new JSONObject().put("0",paidSlot)
+                : new JSONObject().put(Integer.toString(paidSlot),0)), "selected paid correspondence");
         Map<Integer,Integer> replayed = new HashMap<>();
         for (Object item : quant.getJSONArray("operations")) {
             JSONObject op = (JSONObject)item;
@@ -283,9 +286,9 @@ public final class LonePaidDeclarationShorterReplayTest {
         }
         check(new JSONObject(replayed).similar(paid), "paid mapping carried only by replayed declaration updates");
         Phase original=reverse?b:a, target=reverse?a:b;
-        check(original.quantifiers().get(2).quantifier().equals("SOME")
+        check(original.quantifiers().get(paidSlot).quantifier().equals("SOME")
                 && target.quantifiers().get(0).quantifier().equals("ALL"),"paid c-to-x kind update");
-        check(original.quantifiers().get(2).type().equals("Class") && target.quantifiers().get(0).type().equals("Person"),
+        check(original.quantifiers().get(paidSlot).type().equals("Class") && target.quantifiers().get(0).type().equals("Person"),
                 "cross-carrier update remains charged, not free type equality");
         JSONObject temporal = arm.getJSONObject("temporalSlice");
         check(TemporalReplay.verify(left.temporalRoot(),right.temporalRoot(),TemporalNode::label,TemporalNode::children,temporal) == 0,

@@ -147,7 +147,14 @@ public final class ScopedPaidAdmissionTest {
         System.out.println("normalized retained local kinds="+retained);
         check(retained.equals(EnumSet.of(QuantiVar.Quantifier.ONE,QuantiVar.Quantifier.LONE)),
                 "analogous ALL/SOME normalized to prefixes; only observed retained kinds claimed here");
-        for(String name:List.of("parameter","temporal","grouped","disjoint","setOuter","nested","dependent","localDisjoint")){
+        for(String name:List.of("disjoint","nested","dependent","localDisjoint")){
+            var forms=prepare(model,name);
+            check(FastPaidDeclarationAlignment.supportsPair(forms,base)
+                    && FastPaidDeclarationAlignment.supportsPair(base,forms),"source-checked normalized admission "+name);
+            corrupt(forms,base,f->field(f,"temporalOp",NormalForm.TemporalOp.ALWAYS),
+                    "retained declaration cannot cross a temporal phase: "+name);
+        }
+        for(String name:List.of("parameter","temporal","grouped","setOuter")){
             var forms=prepare(model,name);
             check(!FastPaidDeclarationAlignment.supportsPair(forms,base),"unsupported "+name);
             check(!FastPaidDeclarationAlignment.supportsPair(base,forms),"unsupported reverse "+name);

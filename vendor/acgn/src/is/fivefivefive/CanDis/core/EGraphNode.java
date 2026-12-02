@@ -1,5 +1,7 @@
 package is.fivefivefive.CanDis.core;
 
+import parser.ast.nodes.ResolvedBindingOrigins;
+
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,6 +28,9 @@ import is.fivefivefive.CanDis.theory.UnitLicense;
 import is.fivefivefive.ACGN.alloy.ExactAlloyType;
 import is.fivefivefive.ACGN.alloy.ConstSymbol;
 import is.fivefivefive.ACGN.alloy.SigSymbol;
+import is.fivefivefive.ACGN.alloy.CallSymbol;
+import is.fivefivefive.ACGN.alloy.FieldRelation;
+import is.fivefivefive.ACGN.alloy.RelationEndpointPredicate;
 
 
 /**
@@ -75,6 +80,7 @@ public final class EGraphNode {
     private String semanticIdentity;
     private BuiltinConstantKind builtinConstantKind;
     private SigSymbol parserSignatureEvidence;
+    private ParserFieldOrigin parserFieldOrigin;
     /* Transfer-only identity: never participates in semantic keys or serialization. */
     private long sourceOccurrenceLineage;
     private NormalForm.UnusedBindingReduction unusedBindingReduction;
@@ -93,6 +99,8 @@ public final class EGraphNode {
     private String callArityAuthority;
     /* Internal derivation evidence; generic Bool metadata alone is not authority. */
     private Opcode derivedBooleanRewriteOpcode;
+    /* NNF negation of a source membership atom, valid across trusted normalization. */
+    private boolean dualSourceMembership;
     /* Owner-issued temporal REF provenance; excluded from semantic keys. */
     private String comparisonTemporalReferenceName;
     private long temporalReferenceAuthorityId = -1L;
@@ -561,6 +569,7 @@ public final class EGraphNode {
                     preserveDerivedAuthority && replacement.isEmpty()
                             ? parserSignatureEvidence : null;
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership &= preserveDerivedAuthority;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
@@ -658,6 +667,7 @@ public final class EGraphNode {
             Opcode authority = preserveDerivedAuthority
                     ? derivedBooleanRewriteOpcode : null;
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership &= preserveDerivedAuthority;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
@@ -675,6 +685,7 @@ public final class EGraphNode {
         arena.mutate(this, () -> {
             if (child == null) {
                 derivedBooleanRewriteOpcode = null;
+                dualSourceMembership = false;
                 temporalReferenceAuthorityId = -1L;
                 builtinConstantKind = null;
                 parserSignatureEvidence = null;
@@ -691,6 +702,7 @@ public final class EGraphNode {
             }
             requireExtensibleChildCount(Math.addExact(childClasses.size(), 1));
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
@@ -1080,12 +1092,56 @@ public final class EGraphNode {
         requireLiveNode();
         return sourceName;
     }
+    private record ParserFieldOrigin(FieldRelation field, long lineage, ExactAlloyType type) { }
+
+    public void attachFieldOccurrence(is.fivefivefive.CanDis.ir.IRAgent.FieldOccurrence occurrence) {
+        if (occurrence.node() != this) return;
+        arena.mutate(this, () -> {
+            if (opcode == Opcode.GLOBALBINDING && childClasses.isEmpty() && occurrence.field().getName().equals(sourceName)
+                    && occurrence.field().getType().equals(sourceType) && exactAlloyType != null)
+                parserFieldOrigin = new ParserFieldOrigin(occurrence.field(), sourceOccurrenceLineage, exactAlloyType);
+        });
+    }
+
+    FieldRelation authenticatedField() {
+        var origin = parserFieldOrigin;
+        return opcode == Opcode.GLOBALBINDING && childClasses.isEmpty() && origin != null
+                && origin.lineage == sourceOccurrenceLineage && origin.field.getName().equals(sourceName)
+                && origin.field.getType().equals(sourceType) && origin.type.sameOccurrenceEvidenceAs(exactAlloyType)
+                ? origin.field : null;
+    }
+
+    private record EndpointCallOccurrence(CallSymbol source) { }
+
+    /** Each call occurrence retains its own anchor, also when the predicate has an authenticated body. */
+    public void attachEndpointCall(is.fivefivefive.CanDis.ir.IRAgent.EndpointOccurrence occurrence) {
+        var source = occurrence.source();
+        if (occurrence.node() != this || source.endpointPredicate() == null) return;
+        arena.mutate(this, () -> {
+            if (opcode == Opcode.CALL && source.getCallee().equals(semanticIdentity)
+                    && source.getSourceName().equals(sourceName) && source.getOccurrenceId() == callOccurrenceId
+                    && hasBooleanFormulaType(this)) callSourceAnchor = new EndpointCallOccurrence(source);
+        });
+    }
+
+    RelationEndpointPredicate endpointPredicate() {
+        if (!(callSourceAnchor instanceof EndpointCallOccurrence occurrence) || opcode != Opcode.CALL)
+            return null;
+        var source = occurrence.source();
+        return source.getCallee().equals(semanticIdentity) && source.getSourceName().equals(sourceName)
+                && source.getOccurrenceId() == callOccurrenceId && "call/formula".equals(sourceType)
+                && hasBooleanFormulaType(this)
+                ? source.endpointPredicate() : null;
+    }
+
     public void setSourceName(String sourceName) {
         arena.mutate(this, () -> {
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
+            if (!Objects.equals(this.sourceName, sourceName)) parsedBinding = null;
             this.sourceName = sourceName;
             if (opcode == Opcode.VARIABLE) {
                 refreshEClassSlots();
@@ -1099,6 +1155,7 @@ public final class EGraphNode {
     public void setSourceType(String sourceType) {
         arena.mutate(this, () -> {
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
@@ -1112,6 +1169,7 @@ public final class EGraphNode {
     public void setExactAlloyType(ExactAlloyType exactAlloyType) {
         arena.mutate(this, () -> {
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
@@ -1204,6 +1262,7 @@ public final class EGraphNode {
     public void setAlphaName(String alphaName) {
         arena.mutate(this, () -> {
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             this.alphaName = alphaName;
@@ -1263,9 +1322,11 @@ public final class EGraphNode {
                         "Reserved Alloy constant identities require factory or derivation authority");
             }
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
+            if (!Objects.equals(this.semanticIdentity, semanticIdentity)) parsedBinding = null;
             this.semanticIdentity = semanticIdentity;
         });
     }
@@ -1451,6 +1512,24 @@ public final class EGraphNode {
         output.append(value.length()).append(':').append(value);
     }
 
+    private ResolvedBindingOrigins.Slot parsedBinding;
+    private List<ResolvedBindingOrigins.Slot> parsedDeclaration = List.of();
+
+    public void attachParsedBinding(is.fivefivefive.CanDis.ir.IRAgent.BindingOrigin origin) {
+        var visit = origin.checked(this);
+        arena.mutate(this, () -> {
+            if (opcode == Opcode.VARIABLE) parsedBinding = visit.read;
+            else parsedDeclaration = visit.declaration;
+        });
+    }
+
+    ResolvedBindingOrigins.Slot parsedBinding() { return parsedBinding; }
+
+    boolean ownsParsedBinding(int position, EGraphNode slot) {
+        return position >= 0 && position < parsedDeclaration.size() && slot.parsedBinding != null
+                && parsedDeclaration.get(position) == slot.parsedBinding;
+    }
+
     void preserveSourceOccurrenceLineageFrom(EGraphNode source) {
         arena.mutate(this, () -> {
             if (source == null || source.sourceOccurrenceLineage <= 0L
@@ -1459,6 +1538,10 @@ public final class EGraphNode {
                         "A source occurrence lineage must be positive");
             }
             sourceOccurrenceLineage = source.sourceOccurrenceLineage;
+            parsedBinding = opcode == source.opcode ? source.parsedBinding : null;
+            parsedDeclaration = opcode == source.opcode ? source.parsedDeclaration : List.of();
+            if (opcode == Opcode.GLOBALBINDING && source.opcode == Opcode.GLOBALBINDING)
+                parserFieldOrigin = source.parserFieldOrigin;
             if (opcode == Opcode.CALL && source.opcode == Opcode.CALL)
                 callSourceAnchor = source.callSourceAnchor;
             certificationOccurrenceLineage =
@@ -1503,6 +1586,7 @@ public final class EGraphNode {
                         "CALL occurrence id must be -1 or nonnegative");
             }
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             this.callOccurrenceId = callOccurrenceId;
@@ -1514,6 +1598,7 @@ public final class EGraphNode {
                 throw new IllegalArgumentException("Declared arity must be -1 or nonnegative");
             }
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             this.declaredArity = declaredArity;
@@ -1526,6 +1611,7 @@ public final class EGraphNode {
     public void setCallArityAuthority(String callArityAuthority) {
         arena.mutate(this, () -> {
             derivedBooleanRewriteOpcode = null;
+            dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             this.callArityAuthority = callArityAuthority;
@@ -2836,11 +2922,15 @@ public final class EGraphNode {
                         owner.exactAlloyType);
             }
 
-            if (leftRestriction != null
-                    && (leftRestriction.opcode == Opcode.RANGE
-                            || (leftRestriction.opcode == Opcode.DOMAIN
-                                    && exactRelationArity(
-                                            leftRestriction.relation) == 1))) {
+            if (rightRestriction != null && rightRestriction.opcode == Opcode.DOMAIN
+                    && exactRelationArity(left) == 1 && exactRelationArity(rightRestriction.relation) >= 2) {
+                EClassRef filtered = buildDerivedRelationLattice(owner, Opcode.INTERSECT,
+                        List.of(rightRestriction.restrictor, left));
+                return buildDerivedJoin(owner, owner, filtered, rightRestriction.relation, owner.exactAlloyType);
+            }
+
+            if (leftRestriction != null && leftRestriction.opcode == Opcode.RANGE
+                    && exactRelationArity(leftRestriction.relation) >= 2) {
                 EGraphNode restrictedRight = buildDerivedRestriction(
                         owner,
                         owner,
@@ -3381,8 +3471,8 @@ public final class EGraphNode {
 
     /**
      * Eliminates one quantified membership atom before prenexing. The caller
-     * proves that the declaration has exactly one binder and that the binder
-     * occurs only as the comparison's left operand.
+     * establishes a single selected coordinate and a pointwise subset test
+     * whose right operand and remaining context are independent of it.
      */
     @LeanVerifiedRewrite("R0-BIND-002")
     static EGraphNode parserCertifiedMembershipQuantifierElimination(
@@ -3402,6 +3492,8 @@ public final class EGraphNode {
                         && quantifier != Opcode.NO)
                 || cardinality == QuantiVar.Cardinality.EXACTLY
                 || !hasBooleanFormulaType(owner)
+                || !plainMembershipSet(domainInvocation.eClass.getRepresentative())
+                || !plainMembershipSet(memberSetInvocation.eClass.getRepresentative())
                 || !sameParserSetArity(binderInvocation, domainInvocation)
                 || !sameParserSetArity(binderInvocation, memberSetInvocation)
                 || !sameParserSetArity(domainInvocation, memberSetInvocation)
@@ -3455,25 +3547,82 @@ public final class EGraphNode {
         }
     }
 
-    private static boolean hasParserQuantifierSourceAuthority(
-            EGraphNode owner,
-            Opcode quantifier) {
-        String prefix;
-        switch (quantifier) {
-            case FORALL:
-                prefix = "QT_FORMULA_ALL";
-                break;
-            case EXISTS:
-                prefix = "QT_FORMULA_SOME";
-                break;
-            case NO:
-                prefix = "QT_FORMULA_NO";
-                break;
-            default:
-                return false;
+    void preserveMembershipDerivationFrom(EGraphNode source) {
+        boolean sameDerivation = opcode == source.opcode && source.dualSourceMembership;
+        boolean dual = opcode == Opcode.IN && source.opcode == Opcode.NOT_IN
+                || opcode == Opcode.NOT_IN && source.opcode == Opcode.IN;
+        String expected = "BOP_" + source.opcode;
+        boolean sourceAtom = dual && source.getChildren().size() == 2
+                && expected.equals(source.sourceName)
+                && ("MIDDLENODE_" + expected).equals(source.sourceType);
+        if ((sameDerivation || sourceAtom) && hasBooleanFormulaType(this)) {
+            arena.mutate(this, () -> dualSourceMembership = true);
         }
-        return owner.sourceName != null
-                && owner.sourceName.startsWith(prefix)
+    }
+
+    boolean isDualSourceMembership() {
+        return dualSourceMembership && (opcode == Opcode.IN || opcode == Opcode.NOT_IN)
+                && getChildren().size() == 2;
+    }
+
+    @LeanVerifiedRewrite("R0-BIND-002")
+    static EGraphNode parserCertifiedWitnessClause(EGraphNode owner, EGraphNode binder,
+            EGraphNode domain, List<EGraphNode> memberSets, EGraphNode positive) {
+        if ((owner.opcode != Opcode.FORALL && owner.opcode != Opcode.EXISTS && owner.opcode != Opcode.NO)
+                || !hasParserQuantifierSourceAuthority(owner, owner.opcode) || !hasBooleanFormulaType(owner)
+                || !isExactRelationNode(binder) || binder.exactAlloyType.relationArity() != 1
+                || !binder.exactAlloyType.hasParserAuthenticatedAncestry()
+                || !plainMembershipSet(domain) || !sameParserSetArity(binder.getEClassRef(), domain.getEClassRef())
+                || memberSets.isEmpty() && positive == null
+                || positive != null && (owner.opcode != Opcode.FORALL || !plainMembershipSet(positive)
+                        || !sameParserSetArity(binder.getEClassRef(), positive.getEClassRef()))) {
+            return null;
+        }
+        try {
+            EClassRef intersection = domain.getEClassRef();
+            for (EGraphNode memberSet : memberSets) {
+                if (!plainMembershipSet(memberSet)
+                        || !sameParserSetArity(binder.getEClassRef(), memberSet.getEClassRef())) {
+                    return null;
+                }
+                intersection = buildDerivedMembershipRelation(
+                        owner, Opcode.INTERSECT, intersection, memberSet.getEClassRef());
+            }
+            if (positive != null) {
+                return buildDerivedRelationComparison(owner, Opcode.IN, intersection, positive.getEClassRef());
+            }
+            return buildDerivedRelationCardinality(
+                    owner, owner.opcode == Opcode.FORALL ? Opcode.NO : Opcode.SOME, intersection);
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            return null;
+        }
+    }
+
+    // Alloy interprets a membership RHS such as "one S" or "A -> one B"
+    // as a constraint on the entire left relation. Only plain subset tests
+    // distribute over singleton assignments. Nested products carry qualifiers too.
+    private static boolean plainMembershipSet(EGraphNode node) {
+        return switch (node.opcode) {
+            case ONE, SOME, LONE, EXACTLY, SETOF -> false;
+            case ARROW -> node.getChildren().size() == 2
+                    && node.getChildren().stream().allMatch(EGraphNode::plainMembershipSet);
+            default -> node.opcode == Opcode.JOIN
+                    || !AlloyOperatorPolicy.isFixedBinaryTypedChainOperator(node.opcode);
+        };
+    }
+
+    static String quantifierSourcePrefix(Opcode quantifier) {
+        return switch (quantifier) {
+            case FORALL -> "QT_FORMULA_ALL";
+            case EXISTS -> "QT_FORMULA_SOME";
+            case NO -> "QT_FORMULA_NO";
+            default -> null;
+        };
+    }
+
+    static boolean hasParserQuantifierSourceAuthority(EGraphNode owner, Opcode quantifier) {
+        String prefix = quantifierSourcePrefix(quantifier);
+        return prefix != null && owner.sourceName != null && owner.sourceName.startsWith(prefix)
                 && ("MIDDLENODE_" + owner.sourceName).equals(owner.sourceType);
     }
 
@@ -3693,6 +3842,69 @@ public final class EGraphNode {
         return coordinates == null ? null : coordinates.left;
     }
 
+    /** For singleton membership projection, a relational image may read other
+     * bindings. Its inferred range is an upper bound only for a full, static
+     * carrier. A subset signature has to be checked by declaration identity. */
+    static boolean isProjectedMembershipSubdomain(EGraphNode filter, EGraphNode domain) {
+        SigSymbol carrier = domain.authenticatedSignature();
+        if (carrier == null || filter.arena != domain.arena) return false;
+        SigSymbol signature = filter.authenticatedSignature();
+        if (signature != null) return signature.isParserCertifiedSubsignatureOf(carrier);
+        if (filter.opcode != Opcode.JOIN || filter.childClasses.size() != 2
+                || !isParserAuthenticatedPrimitiveCarrier(domain, domain.exactAlloyType)
+                || carrier.isParserVariableSignature()
+                || !isParserCertifiedWithinSignature(filter, carrier)) return false;
+        var terms = filter.getChildren();
+        if (!hasExactRelationArity(terms.get(0), 1) || !hasExactRelationArity(terms.get(1), 2))
+            return false;
+        try {
+            ExactAlloyType imageType = ExactAlloyType.parserCertifiedRelationalJoin(
+                    terms.get(0).exactAlloyType, terms.get(1).exactAlloyType);
+            return filter.exactAlloyType.sameOccurrenceEvidenceAs(imageType);
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            return false;
+        }
+    }
+
+    /** Intersect two currently evaluated signature expressions. If the
+     * declaration already contains the filter, the intersection is the filter. */
+    static EGraphNode intersectClosedMembershipGuard(EGraphNode owner, EGraphNode domain, EGraphNode filter) {
+        if (isClosedSignatureSubdomain(filter, domain)) return filter;
+        if (!isClosedSignatureIntersection(domain) || !isClosedSignatureIntersection(filter)) return null;
+        try {
+            return buildDerivedMembershipRelation(owner, Opcode.INTERSECT,
+                    domain.getEClassRef(), filter.getEClassRef()).getEClass().getRepresentative();
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            return null;
+        }
+    }
+
+    static boolean isClosedSignatureIntersection(EGraphNode node) {
+        if (node.authenticatedSignature() != null) return true;
+        return node.opcode == Opcode.INTERSECT && isCertifiedLatticeOperator(node)
+                && node.getChildren().size() >= 2
+                && node.getChildren().stream().allMatch(EGraphNode::isClosedSignatureIntersection);
+    }
+
+    /** Closed, current-state filters only. A prime or captured variable
+     * cannot establish that a guard narrows the current declaration. */
+    static boolean isClosedSignatureSubdomain(EGraphNode filter, EGraphNode domain) {
+        var carrier = domain.authenticatedSignature();
+        if (carrier == null || filter.arena != domain.arena) return false;
+        var sig = filter.authenticatedSignature();
+        if (sig != null) return sig.isParserCertifiedSubsignatureOf(carrier);
+        var parts = filter.getChildren();
+        if (filter.opcode == Opcode.INTERSECT && isCertifiedLatticeOperator(filter) && parts.size() >= 2) {
+            return parts.stream().allMatch(part -> part.authenticatedSignature() != null
+                    && part.authenticatedSignature().isParserCertifiedSubsignatureOf(carrier));
+        }
+        if (filter.opcode != Opcode.MINUS || parts.size() != 2
+                || parts.get(0).authenticatedSignature() == null
+                || parts.get(1).authenticatedSignature() == null) return false;
+        return parserCertifiedDifferenceBase(filter.getEClassRef()) != null
+                && parts.get(0).authenticatedSignature().isSameParserSignatureAs(carrier);
+    }
+
     private static DifferenceCoordinates parserCertifiedDifferenceCoordinates(
             EClassRef invocation) {
         EClassRef canonical = invocation.canonical();
@@ -3799,7 +4011,7 @@ public final class EGraphNode {
         return result;
     }
 
-    /** Unary restriction has only one coordinate; orient RANGE to DOMAIN. */
+    /** Unary restriction filters its only coordinate, exactly as intersection does. */
     @LeanVerifiedRewrite("R0-REL-029")
     static EGraphNode parserCertifiedUnaryRestrictionOrientation(
             EGraphNode owner,
@@ -3807,18 +4019,14 @@ public final class EGraphNode {
         RestrictionCoordinates restriction =
                 parserCertifiedRestrictionCoordinates(restrictionInvocation);
         if (owner == null || restriction == null
-                || restriction.opcode != Opcode.RANGE
                 || exactRelationArity(restriction.relation) != 1) {
             return null;
         }
         try {
-            return buildDerivedRestriction(
-                    owner,
-                    restriction.template,
-                    Opcode.DOMAIN,
-                    restriction.restrictor,
-                    restriction.relation,
-                    owner.exactAlloyType);
+            EGraphNode result = newDerivedRelationLattice(owner, Opcode.INTERSECT,
+                    List.of(restriction.restrictor, restriction.relation));
+            return result.exactAlloyType.sameOccurrenceEvidenceAs(owner.exactAlloyType)
+                    ? result : null;
         } catch (IllegalArgumentException | IllegalStateException rejected) {
             return null;
         }
@@ -3895,12 +4103,16 @@ public final class EGraphNode {
         semanticIdentity = replacement.semanticIdentity;
         builtinConstantKind = replacement.builtinConstantKind;
         parserSignatureEvidence = replacement.parserSignatureEvidence;
+        parsedBinding = replacement.parsedBinding;
+        parsedDeclaration = replacement.parsedDeclaration;
+        parserFieldOrigin = replacement.parserFieldOrigin;
         sourceOccurrenceLineage = replacement.sourceOccurrenceLineage;
         callOccurrenceId = replacement.callOccurrenceId;
         callSourceAnchor = replacement.callSourceAnchor;
         declaredArity = replacement.declaredArity;
         callArityAuthority = replacement.callArityAuthority;
         derivedBooleanRewriteOpcode = replacement.derivedBooleanRewriteOpcode;
+        dualSourceMembership = replacement.dualSourceMembership;
         temporalReferenceAuthorityId = replacement.temporalReferenceAuthorityId;
         temporalSnapshotBinding = replacement.temporalSnapshotBinding;
         metatype = replacement.metatype;
@@ -3908,6 +4120,8 @@ public final class EGraphNode {
 
     private void collapseToBooleanConstant(boolean value) {
         opcode = Opcode.CONSTANT;
+        parsedBinding = null;
+        parsedDeclaration = List.of();
         childClasses = new ArrayList<>();
         isCommutative = false;
         maxArity = 0;
@@ -3924,6 +4138,7 @@ public final class EGraphNode {
         declaredArity = -1;
         callArityAuthority = null;
         derivedBooleanRewriteOpcode = null;
+        dualSourceMembership = false;
         temporalReferenceAuthorityId = -1L;
         temporalSnapshotBinding = false;
         metatype = Metatype.BOOLEAN;
@@ -3931,6 +4146,8 @@ public final class EGraphNode {
 
     private void collapseToSetConstant(String name) {
         opcode = Opcode.GLOBALBINDING;
+        parsedBinding = null;
+        parsedDeclaration = List.of();
         childClasses = new ArrayList<>();
         isCommutative = false;
         maxArity = 0;
@@ -3952,6 +4169,7 @@ public final class EGraphNode {
         declaredArity = -1;
         callArityAuthority = null;
         derivedBooleanRewriteOpcode = null;
+        dualSourceMembership = false;
         temporalReferenceAuthorityId = -1L;
         temporalSnapshotBinding = false;
         metatype = Metatype.SET;
@@ -7200,6 +7418,7 @@ public final class EGraphNode {
                     && Objects.equals(a.semanticIdentity, b.semanticIdentity)
                     && a.builtinConstantKind == b.builtinConstantKind
                     && a.parserSignatureEvidence == b.parserSignatureEvidence
+                    && a.parserFieldOrigin == b.parserFieldOrigin
                     && a.sourceOccurrenceLineage == b.sourceOccurrenceLineage
                     && a.certificationOccurrenceLineage == b.certificationOccurrenceLineage
                     && a.unusedBindingReduction == b.unusedBindingReduction
@@ -7207,6 +7426,7 @@ public final class EGraphNode {
                     && a.callOccurrenceId == b.callOccurrenceId && a.callSourceAnchor == b.callSourceAnchor
                     && a.declaredArity == b.declaredArity && Objects.equals(a.callArityAuthority, b.callArityAuthority)
                     && a.derivedBooleanRewriteOpcode == b.derivedBooleanRewriteOpcode
+                    && a.dualSourceMembership == b.dualSourceMembership
                     && a.temporalReferenceAuthorityId == b.temporalReferenceAuthorityId
                     && a.temporalSnapshotBinding == b.temporalSnapshotBinding
                     && a.comparisonLocalCoordinate == b.comparisonLocalCoordinate
@@ -7686,12 +7906,15 @@ public final class EGraphNode {
         copy.comparisonTemporalReferenceName = comparisonTemporalReferenceName;
         copy.sourceName = sourceName;
         copy.sourceOrigin = getSourceOrigin();
+        copy.parsedBinding = parsedBinding;
+        copy.parsedDeclaration = parsedDeclaration;
         copy.sourceType = sourceType;
         copy.exactAlloyType = exactAlloyType;
         copy.alphaName = alphaName;
         copy.semanticIdentity = semanticIdentity;
         copy.builtinConstantKind = builtinConstantKind;
         copy.parserSignatureEvidence = parserSignatureEvidence;
+        copy.parserFieldOrigin = parserFieldOrigin;
         copy.sourceOccurrenceLineage = sourceOccurrenceLineage;
         copy.unusedBindingReduction = unusedBindingReduction;
         copy.certificationOccurrenceLineage = certificationOccurrenceLineage;
@@ -7700,6 +7923,7 @@ public final class EGraphNode {
         copy.declaredArity = declaredArity;
         copy.callArityAuthority = callArityAuthority;
         copy.derivedBooleanRewriteOpcode = derivedBooleanRewriteOpcode;
+        copy.dualSourceMembership = dualSourceMembership;
         copy.temporalReferenceAuthorityId = temporalReferenceAuthorityId;
         copy.temporalSnapshotBinding = temporalSnapshotBinding;
     }
@@ -7745,6 +7969,9 @@ public final class EGraphNode {
         semanticIdentity = null;
         builtinConstantKind = null;
         parserSignatureEvidence = null;
+        parsedBinding = null;
+        parsedDeclaration = List.of();
+        parserFieldOrigin = null;
         sourceOccurrenceLineage = 0L;
         currentDeclarationSlot = null;
         domainGuardOrigin = null;
@@ -7756,6 +7983,7 @@ public final class EGraphNode {
         declaredArity = -1;
         callArityAuthority = null;
         derivedBooleanRewriteOpcode = null;
+        dualSourceMembership = false;
         temporalReferenceAuthorityId = -1L;
         temporalSnapshotBinding = false;
         metatype = Metatype.CONTROL;

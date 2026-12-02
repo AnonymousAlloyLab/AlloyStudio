@@ -126,7 +126,7 @@ public final class UnusedDeclarationCompletionTest {
         units(); temporalGuard(); var result=affected();
         // Development-only validation. The combined runner has its own single entry.
         if(withConsumer) BoundVariableShorterReplayTest.main(new String[0]);
-        consumers("coursesOld/both/xJnitBpFv9K74WNvf_inv14.als","inv14","inv14c",49);
+        consumers("coursesOld/both/xJnitBpFv9K74WNvf_inv14.als","inv14","inv14c",35);
         consumers("classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12.als","inv12","inv12c",22);
         consumers("classroom_fol/both/2KmASqDBmqEueukiz_inv5.als","inv5","inv5c",10);
         result.put("checks",checks).put("complete",false);

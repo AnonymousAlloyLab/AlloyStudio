@@ -78,20 +78,24 @@ public final class MixedRetainedAdmissionReplayTest {
     }
     private static void verify(Canonical.Prepared a,Canonical.Prepared b,RepairView av,RepairView bv,JSONObject raw,boolean after){
         var cert=raw.getJSONObject("certified");var cp=cert.getJSONArray("phases").getJSONObject(0);int[] mapping=cp.getJSONArray("alphaMapping").toList().stream().mapToInt(x->((Number)x).intValue()).toArray();
-        check(Arrays.equals(mapping,mapping.length==2?new int[]{0,-1}:new int[]{0})&&cp.getJSONArray("alphaMapping").similar(cert.getJSONArray("selectedGlobalMapping")),"source-ordinal selected correspondence");
+        var expectedMapping = after ? (mapping.length==2 ? new int[]{-1,0} : new int[]{1})
+                : (mapping.length==2 ? new int[]{0,-1} : new int[]{0});
+        check(Arrays.equals(mapping,expectedMapping)&&cp.getJSONArray("alphaMapping").similar(cert.getJSONArray("selectedGlobalMapping")),"source-ordinal selected correspondence");
         check(QuotientRepairDistance.verifyFixedMatrixReplay(av,bv,mapping,mapping,cp.getJSONObject("receipt"))==24,"certified fixed matrix24 first");
         check(NestedPaidDeclarationReplayTest.certChecker(mapping).verify(av.phases().get(0).matrix(),bv.phases().get(0).matrix(),cp.getJSONObject("receipt"))==24,"separate explicit node-cost verifier24");
         var components=cert.getJSONObject("declarationSlice").getJSONArray("components");check(components.length()==2&&DeclarationReplay.verify(List.of(),List.of(),components.getJSONObject(0).getJSONObject("receipt"))==0,"parameter identity");
         var cd=components.getJSONObject(1).getJSONObject("receipt");var ca=NestedPaidDeclarationReplayTest.atoms(av.phases().get(0),cd.getJSONArray("source"));var cb=NestedPaidDeclarationReplayTest.atoms(bv.phases().get(0),cd.getJSONArray("target"));
-        var an=ordinals(ca);var bn=ordinals(cb);check(new DeclarationMatrixLink(an,bn,Map.of("0","0"),Set.copyOf(an),Set.copyOf(bn)).verify(ca,cb,cd)==2,"actual paid original-ordinal declaration2");
-        check(cert.getJSONObject("selectedQuantifierCorrespondence").similar(new JSONObject().put("0",0)),"paid diagonal covers selected map");
+        var an=ordinals(ca);var bn=ordinals(cb);String from = after && mapping.length==2 ? "1" : "0";
+        String to = after && mapping.length==1 ? "1" : "0";
+        check(new DeclarationMatrixLink(an,bn,Map.of(from,to),Set.copyOf(an),Set.copyOf(bn)).verify(ca,cb,cd)==2,"actual paid original-ordinal declaration2");
+        check(cert.getJSONObject("selectedQuantifierCorrespondence").similar(new JSONObject().put(from,Integer.parseInt(to))),"paid diagonal covers selected map");
         for(String side:List.of("left","right")){var order=cert.getJSONObject("selectedDeclarationPermutation").getJSONArray(side);for(int i=0;i<order.length();i++)check(order.getInt(i)==i,"no selected nonidentity orbit");}
         check(TemporalReplay.verify(av.temporalRoot(),bv.temporalRoot(),TemporalNode::label,TemporalNode::children,cert.getJSONObject("temporalSlice"))==0,"unchanged temporal identity");
         check(PhaseReplay.verifyDiagnosticOrder(cert.getJSONObject("temporalSlice"),cert.getJSONObject("declarationSlice"),cert.getJSONArray("phases"),cert.getJSONArray("orderedDiagnosticActions"))==26&&cert.getInt("distance")==26,"all shorter native costs and order");
         int[] absent=new int[mapping.length];Arrays.fill(absent,-1);reject(()->QuotientRepairDistance.verifyFixedMatrixReplay(av,bv,mapping,absent,cp.getJSONObject("receipt")),"unpaid matrix map");
         reject(()->QuotientRepairDistance.verifyFixedMatrixReplay(bv,av,mapping,mapping,cp.getJSONObject("receipt")),"substituted endpoints");
         var forged=copy(cd);forged.getJSONArray("source").getJSONObject(0).put("admission","foreign");reject(()->DeclarationReplay.verify(ca,cb,forged),"foreign declaration source/domain");
-        var fp=CanonicalDistance.prepare(a.normalizedForms());var gp=CanonicalDistance.prepare(b.normalizedForms());var fast=raw.getJSONObject("fast");var map=after?Map.of("_q0","_q0"):Map.<String,String>of();
+        var fp=CanonicalDistance.prepare(a.normalizedForms());var gp=CanonicalDistance.prepare(b.normalizedForms());var fast=raw.getJSONObject("fast");var map=after?Map.of("_q"+from,"_q"+to):Map.<String,String>of();
         check(CanonicalDistance.verifyFixedMatrixReplay(fp,gp,map,map,fast.getJSONArray("phases").getJSONObject(0).getJSONObject("receipt"))==(after?24:25),"own Fast fixed body cost");
         if(!after){check(!fast.getJSONObject("declarationSlice").has("components"),"historical Fast missing declaration link retained");return;}
         check(fast.getJSONObject("selectedPaidDeclarationCorrespondence").similar(new JSONObject(map))&&fast.getInt("distance")==26,"actual new paid path, not scalar substitution");
@@ -113,7 +117,7 @@ public final class MixedRetainedAdmissionReplayTest {
         var pair=prepare(Files.readString(SOURCE),"inv12","inv12c");var a=pair.get(0);var b=pair.get(1);
         var views=List.of(NestedPaidDeclarationReplayTest.checkedProjection(a,b),NestedPaidDeclarationReplayTest.checkedProjection(b,a));
         views.forEach(v->NestedPaidDeclarationReplayTest.noChoices(v.phases().get(0).matrix()));
-        check(views.get(0).phases().get(0).bindings().stream().map(Binding::coordinate).toList().equals(List.of(1,0)),"actual nonidentity descriptor coordinate bridge");
+        check(views.get(0).phases().get(0).bindings().stream().map(Binding::coordinate).toList().equals(List.of(0,1)),"local descriptors retain the two source coordinates");
         check(owners(original(a)).stream().map(EGraphNode::getOpcode).toList().equals(List.of(EGraphNode.Opcode.EXISTS,EGraphNode.Opcode.FORALL)),"actual retained SOME/ALL order");
         check(ownerCount(original(a))==2&&ownerCount(comparison(a))==2,"original and comparison linked mixed owners");
         check(pair(comparison(a),comparison(b))&&pair(comparison(b),comparison(a)),"candidate coverage both directions");
@@ -158,20 +162,23 @@ public final class MixedRetainedAdmissionReplayTest {
             String text=prefix+"pred nested { some p:S | p in p.r implies (some t:T | p in t.r implies ("+quantifier+" u:U | u in t.r and t in u.r)) }";
             var forms=prepare(text,"nested","base");var f=original(forms.get(0));
             check(owners(f).size()==2,"actual two retained owners "+quantifier);
-            check(ownerCount(f)==(quantifier.equals("some")||quantifier.equals("all")?2:0),"ordered supported chain kinds "+quantifier);
+            check(ownerCount(f)==2,"ordered supported chain kinds "+quantifier);
         }
-        for(String body:List.of("some disj t,u:T | t in p.r and u in p.r","some t:set T | p in t.r","some t:p.r | some u:t.r | u in p.r")){
-            var forms=prepare(prefix+"pred negative { some p:S | p in p.r implies ("+body+") }","negative","base");
-            check(!original(forms.get(0)).getLocalQuantiVars().isEmpty(),"negative fixture retains actual local metadata: "+body);
-            check(!pair(original(forms.get(0)),original(forms.get(1))),"disjoint/set/dependent domains unsupported: "+body);
+        for (var control : List.of(
+                Map.entry("some disj t,u:T | t in p.r and u in p.r", true),
+                Map.entry("some t:set T | p in t.r", false),
+                Map.entry("some t:p.r | some u:t.r | u in p.r", true))) {
+            var forms=prepare(prefix+"pred candidate { some p:S | p in p.r implies ("+control.getKey()+") }","candidate","base");
+            check(!original(forms.get(0)).getLocalQuantiVars().isEmpty(),"source retains local metadata: "+control.getKey());
+            check(pair(original(forms.get(0)),original(forms.get(1)))==control.getValue(),"retained local admission: "+control.getKey());
         }
         var controls=new JSONArray();
-        for(var row:List.of(new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","20"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","49"},new String[]{"85tWoTeBhoEDhCKmw_inv14","inv14","37"},new String[]{"Wq9Au27ys6iRip6CD_inv14","inv14","36"},new String[]{"ft2Q8x9bQa59gFBR4_inv14","inv14","17"},new String[]{"hJWX73Rdw3RziF3uu_inv14","inv14","17"})){
+        for(var row:List.of(new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","22"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","35"},new String[]{"85tWoTeBhoEDhCKmw_inv14","inv14","39"},new String[]{"Wq9Au27ys6iRip6CD_inv14","inv14","35"},new String[]{"ft2Q8x9bQa59gFBR4_inv14","inv14","17"},new String[]{"hJWX73Rdw3RziF3uu_inv14","inv14","17"})){
             var forms=prepare(Files.readString(Path.of("classified-data",row[0].startsWith("xJnit")?"coursesOld":"classroom_fol","both",row[0]+".als")),row[1],row[1]+"c");
             for(int d=0;d<2;d++){var r=DistanceReplayDiagnostics.capture(forms.get(d),forms.get(1-d));for(String arm:List.of("fast","certified"))check(r.getJSONObject(arm).getInt("distance")==Integer.parseInt(row[2])&&r.getJSONObject(arm).getJSONObject("declarationSlice").getBoolean("selectedMatrixDeclarationLinksChecked"),"prior cost/joint-link snapshot "+row[0]);}
             controls.put(new JSONObject().put("source",row[0]).put("distance",Integer.parseInt(row[2])));
         }
         Files.writeString(out.resolve("checks.json"),new JSONObject().put("checks",checks).put("controls",controls).put("publicCertification","BLOCKED").toString(2),StandardOpenOption.CREATE_NEW);
-        System.out.println("MixedRetainedAdmissionReplayTest: "+checks+" checks passed; both directions26, ordered native actions; production layout UNCHECKABLE");
+        System.out.println("MixedRetainedAdmissionReplayTest: "+checks+" checks passed; both directions26, ordered native actions; public certification BLOCKED");
     }
 }

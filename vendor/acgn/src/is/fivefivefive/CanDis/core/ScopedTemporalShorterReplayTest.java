@@ -16,7 +16,7 @@ import is.fivefivefive.CanDis.metric.*;
 import is.fivefivefive.CanDis.theory.GraphType;
 import parser.ast.nodes.ModelUnit;
 
-/** Fresh source-linked fixed-choice replay of the shorter native21 incident. */
+/** Fresh source-linked fixed-choice replay of the v42 scoped temporal incident. */
 public final class ScopedTemporalShorterReplayTest {
     public static final Path SOURCE = Path.of("classified-data/trash_ltl/both/oivT9pBECZFsYCGWq_inv18.als");
     private static int checks;
@@ -115,13 +115,19 @@ public final class ScopedTemporalShorterReplayTest {
         for (var phase:a) phase.freezeForCertification();
         for (var phase:b) phase.freezeForCertification();
         a.get(0).requireAdmittedTemporalTree(); b.get(0).requireAdmittedTemporalTree();
-        check(a.size()==3 && b.size()==4,"actual admitted source phase counts");
+        // The archived 21-edit receipt belongs to the older three-phase left endpoint.
+        boolean archivedAfter=args.length==1 && report.getJSONObject("fast").getInt("distance")==21;
+        check(a.size()==(archivedAfter ? 3 : 2) && b.size()==4,"actual admitted source phase counts");
         Time source=time(a.get(0)), target=time(b.get(0));
         JSONObject arm=report.getJSONObject("fast"), temporal=arm.getJSONObject("temporalSlice");
-        check(TemporalReplay.verify(source,target,Time::label,Time::children,temporal)==1,"one executable AFTER->RELEASES edit");
+        check(TemporalReplay.verify(source,target,Time::label,Time::children,temporal)==1,"one executable temporal edit");
+        var operation=temporal.getJSONArray("operations").getJSONObject(0);
+        check(archivedAfter ? "AFTER".equals(operation.getString("from")) :
+                "insert".equals(operation.getString("kind")) && "RELEASES".equals(operation.getString("label")),
+                "temporal edit matches the source phases");
         var wrong=new JSONObject(temporal.toString());
-        wrong.getJSONArray("operations").getJSONObject(0).put("from","ALWAYS");
-        reject(() -> TemporalReplay.verify(source,target,Time::label,Time::children,wrong),"wrong source operator");
+        wrong.getJSONArray("operations").getJSONObject(0).put(archivedAfter ? "from" : "label","ALWAYS");
+        reject(() -> TemporalReplay.verify(source,target,Time::label,Time::children,wrong),"wrong temporal operator");
         var av=NormalForm.fastComparisonViews(a); var bv=NormalForm.fastComparisonViews(b);
         check(av.size()==a.size() && bv.size()==b.size(),"no closed-phase pruning used");
         JSONArray phases=arm.getJSONArray("phases");
@@ -133,23 +139,29 @@ public final class ScopedTemporalShorterReplayTest {
             Map<String,String> mapping=new HashMap<>();
             JSONObject map=phase.getJSONObject("alphaMapping");
             for (String key:map.keySet()) mapping.put(key,map.getString(key));
-            require(mapping.equals(i<3 ? Map.of("_q0","_q0") : Map.of()));
+            boolean mapped=archivedAfter ? i<3 : i==1;
+            require(mapping.equals(mapped ? Map.of("_q0","_q0") : Map.of()));
             EGraphNode left=i<av.size()?av.get(i).getMatrixEGraph():null;
             EGraphNode right=bv.get(i).getMatrixEGraph();
             JSONObject receipt=phase.getJSONObject("receipt");
             matrix+=checker(mapping).verify(left,right,receipt);
-            reject(() -> checker(mapping).verify(right,left,receipt),"substituted matrix endpoints");
+            if (!receipt.getJSONArray("source").similar(receipt.getJSONArray("target"))) {
+                reject(() -> checker(mapping).verify(right,left,receipt),"substituted matrix endpoints");
+            } else {
+                var forged=new JSONObject(receipt.toString()).put("sourceSha256","wrong");
+                reject(() -> checker(mapping).verify(left,right,forged),"forged source hash on identical matrices");
+            }
         }
-        check(matrix==20,"native matrix20 independently replayed");
+        check(matrix==(archivedAfter ? 20 : 29),"independently replayed native matrix cost");
         JSONObject decl=arm.getJSONObject("declarationSlice");
         JSONArray components=decl.getJSONArray("components");
         check(components.length()==4,"declaration phase coverage");
         for(int i=0;i<4;i++) check(DeclarationReplay.verify(declarations(a,i),declarations(b,i),
                 components.getJSONObject(i).getJSONObject("receipt"))==0,"declaration owner/type endpoints");
-        check(PhaseReplay.verifyDiagnosticOrder(temporal,decl,phases,arm.getJSONArray("orderedDiagnosticActions"))==21,
-                "native21 diagnostic ordering");
+        check(PhaseReplay.verifyDiagnosticOrder(temporal,decl,phases,arm.getJSONArray("orderedDiagnosticActions"))==matrix+1,
+                "native diagnostic ordering");
         check(!report.getBoolean("complete") && !report.getBoolean("sourceCertificateWireReplayChecked")
                 && !report.getBoolean("publicSequenceLinked"),"public full alignment remains BLOCKED");
-        System.out.println("ScopedTemporalShorterReplayTest: "+checks+" checks passed; native21 replayed, full alignment BLOCKED");
+        System.out.println("ScopedTemporalShorterReplayTest: "+checks+" checks passed; native"+(matrix+1)+" replayed, full alignment BLOCKED");
     }
 }

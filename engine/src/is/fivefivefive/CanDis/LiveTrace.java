@@ -35,7 +35,6 @@ public final class LiveTrace {
     private static final Method ATOM = method("atomIdentity", EGraphNode.class);
     private static final Method CALL = method("callIdentity", EGraphNode.class);
     private static final Method RENDER = method("eGraphFormula", EGraphNode.class);
-    private static final Method QUANTIFIER_ORDER = method("canonicalQuantifierOrder", List.class);
     private static final Method QUANTIFIER_UPDATE = method("quantifierUpdateCost", QuantiVar.class, QuantiVar.class);
     private static final Method QUANTIFIER_RENDER = method("quantifierFormula", QuantiVar.class);
     private static final Map<String, String> OPERATORS = operators();
@@ -60,15 +59,15 @@ public final class LiveTrace {
         } catch (IndexOutOfBoundsException | NumberFormatException error) { return null; }
     }
 
-    /** Quantifier paths use the metric's ordering, which may differ from display order. */
-    @SuppressWarnings("unchecked")
+    /** Public paths use one learner-only order across edits, locators and retrieval.
+     * The native pair may choose another ordering when aligning dependent binders. */
     public static QuantiVar learnerBinding(Canonical.Prepared learner, String path) {
         Matcher match = BINDING_PATH.matcher(path);
         if (!match.matches()) return null;
         try {
             NormalForm form = comparisonForms(learner).get(Integer.parseInt(match.group(1)));
-            List<QuantiVar> bindings = (List<QuantiVar>) invoke(QUANTIFIER_ORDER, form.getMatrixQuantiVars());
-            return bindings.get(Integer.parseInt(match.group(2)));
+            int slot = CanonicalDistance.diagnosticDeclarationOrder(form).get(Integer.parseInt(match.group(2)));
+            return form.getMatrixQuantiVars().get(slot);
         } catch (IndexOutOfBoundsException | NumberFormatException error) { return null; }
     }
 
@@ -159,11 +158,10 @@ public final class LiveTrace {
                     if (occurrence.length != 4 || !occurrence[0].equals("phase")
                             || !occurrence[1].equals(Integer.toString(phase)) || !occurrence[2].equals("declaration"))
                         throw new IllegalStateException("Invalid native binding address");
-                    binding = form.getMatrixQuantiVars().get(Integer.parseInt(occurrence[3]));
-                    List<QuantiVar> ordered = (List<QuantiVar>) invoke(QUANTIFIER_ORDER, form.getMatrixQuantiVars());
-                    ordinal = 0;
-                    while (ordinal < ordered.size() && ordered.get(ordinal) != binding) ordinal++;
-                    if (ordinal == ordered.size()) throw new IllegalStateException("Native binding lost its display coordinate");
+                    int slot = Integer.parseInt(occurrence[3]);
+                    binding = form.getMatrixQuantiVars().get(slot);
+                    ordinal = CanonicalDistance.diagnosticDeclarationOrder(form).indexOf(slot);
+                    if (ordinal < 0) throw new IllegalStateException("Native binding lost its display coordinate");
                 }
                 String kind = action.isNull("source") ? "insert" : action.isNull("target") ? "delete" : "modify";
                 JSONObject op = base(kind, "quantifier", "normalForm[" + originalPhase + "].quantifier[" + ordinal + "]");
@@ -497,10 +495,13 @@ public final class LiveTrace {
         return result;
     }
 
-    @SuppressWarnings("unchecked")
+    private static List<QuantiVar> orderedBindings(NormalForm form) {
+        if (form == null) return List.of();
+        return CanonicalDistance.diagnosticDeclarationOrder(form).stream().map(form.getMatrixQuantiVars()::get).toList();
+    }
+
     private static void quantifierTrace(NormalForm left, NormalForm right, int phase, JSONArray output) {
-        List<QuantiVar> l = left == null ? List.of() : (List<QuantiVar>) invoke(QUANTIFIER_ORDER, left.getMatrixQuantiVars());
-        List<QuantiVar> r = right == null ? List.of() : (List<QuantiVar>) invoke(QUANTIFIER_ORDER, right.getMatrixQuantiVars());
+        List<QuantiVar> l = orderedBindings(left), r = orderedBindings(right);
         WorkBudget.chargeCells(l.size() + 1L, r.size() + 1L);
         int[][] dp = new int[l.size() + 1][r.size() + 1];
         for (int i = 0; i <= l.size(); i++) dp[i][0] = i;

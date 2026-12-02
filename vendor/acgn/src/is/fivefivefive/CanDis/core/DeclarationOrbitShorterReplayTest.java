@@ -168,8 +168,9 @@ public final class DeclarationOrbitShorterReplayTest {
         var arm=report.getJSONObject("fast"); var phase=arm.getJSONArray("phases").getJSONObject(0);
         var raw=phase.getJSONObject("alphaMapping"); var selected=new HashMap<String,String>();
         for(String key:raw.keySet()) selected.put(key,raw.getString(key));
-        check(selected.equals(reverse?Map.of("_q1","_q0"):Map.of("_q0","_q1")),"native shorter alpha choice");
         var completed=Map.of("_q0","_q1","_q1","_q0");
+        var historicalSelection=reverse ? Map.of("_q1","_q0") : Map.of("_q0","_q1");
+        check(selected.equals(archived==null ? completed : historicalSelection),"native matrix alpha choice");
         var l=NormalForm.fastComparisonViews(List.of(left)).get(0).getMatrixEGraph();
         var r=NormalForm.fastComparisonViews(List.of(right)).get(0).getMatrixEGraph();
         var receipt=phase.getJSONObject("receipt");
@@ -203,9 +204,11 @@ public final class DeclarationOrbitShorterReplayTest {
         var liveFast=live.getJSONObject("fast"); var emitted=liveFast.getJSONObject("declarationSlice");
         check(emitted.getBoolean("sliceReplayChecked") && emitted.getJSONArray("components").length()==1,
                 "native paid completion emitted only after source certificate and unchanged body replay");
-        check(!liveFast.has("selectedPaidDeclarationCorrespondence") && liveFast.getBoolean("numericalCostCoverage")
+        var paid=reverse ? Map.of("_q0","_q1") : Map.of("_q1","_q0");
+        check(liveFast.getJSONObject("selectedPaidDeclarationCorrespondence").similar(new JSONObject(paid))
+                && liveFast.getBoolean("numericalCostCoverage")
                 && liveFast.has("orderedDiagnosticActions") && liveFast.getInt("distance")==27,
-                "scalar search unchanged; explicit replay completion, not a new scalar paid candidate");
+                "the live paid update links the source-permuted declaration to the fixed matrix endpoints");
         if(reverse) Collections.swap(b,0,1); else Collections.swap(a,0,1);
         var supplement=DeclarationReplay.capture(a,b,dp(a,b),(i,j)->true);
         check(DeclarationReplay.verify(a,b,supplement)==1,"source-permuted declaration path independently replayed");
@@ -213,8 +216,9 @@ public final class DeclarationOrbitShorterReplayTest {
         check(DeclarationReplay.verify(a,b,nativeReceipt)==1
                 && nativeReceipt.getJSONArray("operations").similar(supplement.getJSONArray("operations")),
                 "actual native declaration sequence equals independently constructed source-permuted path");
-        check(nativeReceipt.getJSONObject("matrixCorrespondenceCompletion").getJSONObject("completedMapping")
-                .similar(new JSONObject(completed)),"actual native completion equals checked fixed body map");
+        var nativeMapping=liveFast.getJSONArray("phases").getJSONObject(0).getJSONObject("alphaMapping");
+        check(nativeMapping.similar(new JSONObject(completed)) && !nativeReceipt.has("matrixCorrespondenceCompletion"),
+                "the selected matrix mapping contains both coordinates without an absence completion");
         for(Object item:supplement.getJSONArray("operations")) {
             var op=(JSONObject)item;
             check(op.getInt("leftIndex")>=0 && op.getInt("rightIndex")>=0,"diagonal witness");
@@ -235,7 +239,7 @@ public final class DeclarationOrbitShorterReplayTest {
                 .put("certificateCheck","DeclarationOrbitSourceTest.checkedProjection")
                 .put("completedMapping",new JSONObject(completed)).put("matrixCost",26).put("declarationCost",1)
                 .put("historicalInvalidDeclarationReceipt",decl).put("historicalConflicts",conflicts)
-                .put("liveNativeReport",live).put("nativeFastCompletionEmitted",true)
+                .put("liveNativeReport",live).put("nativeFastCompletionEmitted",false).put("nativePaidDeclarationCorrespondence",new JSONObject(paid))
                 .put("supplementalDeclarationReceipt",supplement);
         if(args.length==2) Files.writeString(Path.of(args[1]),result.toString(2),StandardOpenOption.CREATE_NEW);
         return result;

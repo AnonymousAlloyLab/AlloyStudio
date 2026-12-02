@@ -279,7 +279,7 @@ public final class NestedPaidDeclarationReplayTest {
                 selected.put("_q1","_q1");
             } else check(selected.equals(reverse?Map.of("_q0","_q0","_q2","_q1"):Map.of("_q0","_q0","_q1","_q2")),
                     "new independently selected paid link");
-            check(checker(label,selected).verify(left,right,phase.getJSONObject("receipt"))==47,"matrix47 with explicit original paid endpoints");
+            check(checker(label,selected).verify(left,right,phase.getJSONObject("receipt"))==(archived==null?33:47),"matrix replay with explicit original paid endpoints");
             reject(()->checker(label,selected).verify(right,left,phase.getJSONObject("receipt")),"matrix endpoint corruption");
             var da=declarations(a);var db=declarations(b);
             var supplement=DeclarationReplay.capture(da,db,dp(da,db),(i,j)->{
@@ -306,20 +306,20 @@ public final class NestedPaidDeclarationReplayTest {
                 var emitted=fast.getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(0).getJSONObject("receipt");
                 check(DeclarationReplay.verify(da,db,emitted)==2 && emitted.getJSONArray("operations").similar(supplement.getJSONArray("operations")),
                         "native emitted declaration path matches the independently checked paid path");
-                check(fast.getBoolean("matrixReplayChecked") && fast.getInt("distance")==49,"native paid49, not scalar override");
+                check(fast.getBoolean("matrixReplayChecked") && fast.getInt("distance")==35,"native paid35 matches the replayed matrix and declaration costs");
             }
             var cert=report.getJSONObject("certified");var cp=cert.getJSONArray("phases").getJSONObject(0);
             int[] cm=cp.getJSONArray("alphaMapping").toList().stream().mapToInt(v->((Number)v).intValue()).toArray();
             var va=views.get(reverse?1:0).phases().get(0);var vb=views.get(reverse?0:1).phases().get(0);
-            check(certChecker(cm).verify(va.matrix(),vb.matrix(),cp.getJSONObject("receipt"))==47,"independent certified matrix47");
+            check(certChecker(cm).verify(va.matrix(),vb.matrix(),cp.getJSONObject("receipt"))==(archived==null?33:47),"independent certified matrix replay");
             var cd=cert.getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(1).getJSONObject("receipt");
             check(DeclarationReplay.verify(atoms(va,cd.getJSONArray("source")),atoms(vb,cd.getJSONArray("target")),cd)==2,
                     "actual typed certified declarations2");
-            check(cert.getInt("distance")==49 && !report.getBoolean("complete") && !report.getBoolean("publicSequenceLinked")
-                    && !report.getBoolean("javaLeanCorrespondenceChecked"),"numeric49, full alignment BLOCKED");
+            check(cert.getInt("distance")==(archived==null?35:49) && !report.getBoolean("complete") && !report.getBoolean("publicSequenceLinked")
+                    && !report.getBoolean("javaLeanCorrespondenceChecked"),"numeric parity, full alignment BLOCKED");
         }
         System.out.println("NestedPaidDeclarationReplayTest: "+checks+" checks passed; "+
-                (archived==null?"native explicit paid49 both directions":"archived49 completed with independent cost2 declaration path")+
+                (archived==null?"native explicit paid35 both directions":"archived49 completed with independent cost2 declaration path")+
                 "; full alignment BLOCKED");
     }
 }

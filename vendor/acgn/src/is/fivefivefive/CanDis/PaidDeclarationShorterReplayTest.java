@@ -196,8 +196,16 @@ public final class PaidDeclarationShorterReplayTest {
             if (mapping[i] >= 0) require(targets.add(mapping[i])
                     );
         }
-        int[] expected=reverse?(orbit?new int[]{3,0}:new int[]{2,0}):
-                (orbit?new int[]{1,-1,-1,0}:new int[]{1,-1,0,-1});
+        Phase original = reverse ? b : a, target = reverse ? a : b;
+        // The v42 source coordinates order Class, Group, Person, Person.
+        // Historical receipts used Person, Class, Group, Person.
+        boolean classFirst = original.quantifiers().get(0).type().equals("Class");
+        int personSource = classFirst ? 2 : 0;
+        int classTargetSource = classFirst ? 1 : (orbit ? 3 : 2);
+        int[] expected = new int[mapping.length];
+        Arrays.fill(expected, -1);
+        expected[reverse ? 1 : personSource] = reverse ? personSource : 1;
+        expected[reverse ? 0 : classTargetSource] = reverse ? classTargetSource : 0;
         check(Arrays.equals(mapping,expected), "source-certified attaining mapping");
         JSONObject receipt = phases.getJSONObject(0).getJSONObject("receipt");
         int matrix = checker(mapping).verify(a.matrix(),b.matrix(),receipt);
@@ -221,8 +229,9 @@ public final class PaidDeclarationShorterReplayTest {
         changedOwner.getJSONArray("source").getJSONObject(0).put("occurrence","[false,9,\"\",0,1]");
         reject(() -> DeclarationReplay.verify(as,bs,changedOwner), "foreign binder owner rejected");
         JSONObject paid = arm.getJSONObject("selectedQuantifierCorrespondence");
-        JSONObject expectedPaid=reverse?new JSONObject().put("0",orbit?3:2).put("1",0):
-                new JSONObject().put("0",1).put(orbit?"3":"2",0);
+        JSONObject expectedPaid = new JSONObject();
+        for (int i = 0; i < expected.length; i++)
+            if (expected[i] >= 0) expectedPaid.put(Integer.toString(i), expected[i]);
         check(paid.similar(expectedPaid), "selected paid correspondence");
         Map<Integer,Integer> replayed = new HashMap<>();
         for (Object item : quant.getJSONArray("operations")) {
@@ -235,10 +244,9 @@ public final class PaidDeclarationShorterReplayTest {
             }
         }
         check(new JSONObject(replayed).similar(paid), "paid mapping carried only by replayed declaration updates");
-        Phase original=reverse?b:a,target=reverse?a:b;
-        check(original.quantifiers().get(0).quantifier().equals("SOME")
+        check(original.quantifiers().get(personSource).quantifier().equals("SOME")
                 && target.quantifiers().get(1).quantifier().equals("ALL"), "s to p changes quantifier, not free alpha");
-        check(original.quantifiers().get(orbit?3:2).type().equals(orbit?"Person":"Group")
+        check(original.quantifiers().get(classTargetSource).type().equals(orbit?"Person":"Group")
                 && target.quantifiers().get(0).type().equals("Class"), "g or t to c type update remains paid");
         JSONObject temporal = arm.getJSONObject("temporalSlice");
         check(TemporalReplay.verify(left.temporalRoot(),right.temporalRoot(),TemporalNode::label,TemporalNode::children,temporal) == 0,

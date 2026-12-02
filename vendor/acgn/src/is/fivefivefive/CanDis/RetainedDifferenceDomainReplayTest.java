@@ -82,14 +82,19 @@ public final class RetainedDifferenceDomainReplayTest {
         var na=p.a.normalizedForms().get(0).getMatrixQuantiVars().stream().map(QuantiVar::getName).toList();var nb=p.b.normalizedForms().get(0).getMatrixQuantiVars().stream().map(QuantiVar::getName).toList();var chosen=new TreeMap<String,String>();for(int i=0;i<cm.length;i++)if(cm[i]>=0)chosen.put(na.get(i),nb.get(cm[i]));
         var cd=cert.getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(1).getJSONObject("receipt");var aa=NestedPaidDeclarationReplayTest.atoms(va.phases().get(0),cd.getJSONArray("source"));var bb=NestedPaidDeclarationReplayTest.atoms(vb.phases().get(0),cd.getJSONArray("target"));
         var ca=ordered(na,cd.getJSONArray("source"));var cb=ordered(nb,cd.getJSONArray("target"));
-        check(new DeclarationMatrixLink(ca,cb,chosen,Set.copyOf(na),Set.copyOf(nb)).verify(aa,bb,cd)==3,"same paid path includes zero keep, deletion/insertion and two paid updates");reject(()->new DeclarationMatrixLink(ca,cb,Map.of("_q0","_q0"),Set.copyOf(na),Set.copyOf(nb)).verify(aa,bb,cd),"old partial mapping cannot license paid path");
+        check(new DeclarationMatrixLink(ca,cb,chosen,Set.copyOf(na),Set.copyOf(nb)).verify(aa,bb,cd)==2, "joint declaration charge");
+        var paid = cd.getJSONArray("operations");
+        check(paid.length()==3 && paid.getJSONObject(0).getString("kind").equals("keep")
+                && paid.getJSONObject(0).getInt("cost")==0 && paid.getJSONObject(1).getString("kind").equals("update")
+                && paid.getJSONObject(1).getInt("cost")==1 && paid.getJSONObject(2).getString("kind").equals("update")
+                && paid.getJSONObject(2).getInt("cost")==1,"one keep and two paid updates");reject(()->new DeclarationMatrixLink(ca,cb,Map.of("_q0","_q0"),Set.copyOf(na),Set.copyOf(nb)).verify(aa,bb,cd),"old partial mapping cannot license paid path");
         var bad=copy(cd);bad.getJSONArray("source").getJSONObject(0).put("admission","foreign");reject(()->DeclarationReplay.verify(aa,bb,bad),"foreign declaration premise");
         var fast=capture.getJSONObject("fast");var fp=fast.getJSONArray("phases").getJSONObject(0);var fm=map(fp.getJSONObject("alphaMapping"));check(fm.equals(chosen),"same original-coordinate paid mapping");
         var fa=CanonicalDistance.prepare(p.a.normalizedForms());var fb=CanonicalDistance.prepare(p.b.normalizedForms());var fr=fp.getJSONObject("receipt");var cr=cp.getJSONObject("receipt");
         check(CanonicalDistance.verifyFixedMatrixReplay(fa,fb,fm,fm,fr)==44,"Fast fixed original matrix44");reject(()->CanonicalDistance.verifyFixedMatrixReplay(fa,fb,fm,Map.of(),fr),"missing paid links");reject(()->CanonicalDistance.verifyFixedMatrixReplay(fb,fa,fm,fm,fr),"substituted original endpoints");reject(()->CanonicalDistance.verifyFixedMatrixReplay(fa,fb,fm,fm,copy(fr).put("cost",43)),"forged action cost");
-        for(var arm:List.of(fast,cert))check(arm.getInt("distance")==47&&arm.getInt("quantifierDistance")==3&&arm.getInt("temporalDistance")==0&&arm.getJSONObject("declarationSlice").getBoolean("selectedMatrixDeclarationLinksChecked"),"joint numerical coverage47");
+        for(var arm:List.of(fast,cert))check(arm.getInt("distance")==46&&arm.getInt("quantifierDistance")==2&&arm.getInt("temporalDistance")==0&&arm.getJSONObject("declarationSlice").getBoolean("selectedMatrixDeclarationLinksChecked"),"joint numerical coverage46");
         var fd=fast.getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(0).getJSONObject("receipt");
-        check(new DeclarationMatrixLink(ca,cb,fm,Set.copyOf(na),Set.copyOf(nb)).verify(fastAtoms(p.a.normalizedForms().get(0)),fastAtoms(p.b.normalizedForms().get(0)),fd)==3,"original Fast declarations independently replayed with same joint map");
+        check(new DeclarationMatrixLink(ca,cb,fm,Set.copyOf(na),Set.copyOf(nb)).verify(fastAtoms(p.a.normalizedForms().get(0)),fastAtoms(p.b.normalizedForms().get(0)),fd)==2,"original Fast declarations independently replayed with same joint map");
         check(declarationActions(fd).similar(declarationActions(cd)),"ordered original declaration actions equal");
         var ap=new HashMap<String,String>();var bp=new HashMap<String,String>();bridge(fa.comparisonForms().get(0).getMatrixEGraph(),va.phases().get(0).matrix(),p.a.normalizedForms().get(0),va.phases().get(0),"$","$",ap,0);bridge(fb.comparisonForms().get(0).getMatrixEGraph(),vb.phases().get(0).matrix(),p.b.normalizedForms().get(0),vb.phases().get(0),"$","$",bp,0);
         var ai=new HashMap<String,String>();var bi=new HashMap<String,String>();ap.values().forEach(x->ai.put(x,x));bp.values().forEach(x->bi.put(x,x));var af=new JSONArray();var ac=new JSONArray();actions(fr.getJSONObject("derivation"),"$","$",ap,bp,af);actions(cr.getJSONObject("derivation"),"$","$",ai,bi,ac);
@@ -122,15 +127,24 @@ public final class RetainedDifferenceDomainReplayTest {
         for(String kind:List.of("all","some","one","lone")){
             boolean nonmonotone=kind.equals("one")||kind.equals("lone");
             String body=nonmonotone?"x in x.r implies ("+kind+" y:P-x | y in x.r)":"("+kind+" y:P-x | y in x.r) iff x in x.r";
-            var pair=prepare(base+"pred a {all x:P | "+body+"}","a","b");check(!pair.a.normalizedForms().get(0).getLocalQuantiVars().isEmpty()&&supports(pair.a.normalizedForms()),"retained difference kind "+kind);
-            if(nonmonotone){var duplicated=prepare(base+"pred a {all x:P | ("+kind+" y:P-x | y in x.r) iff x in x.r}","a","b");check(!supports(duplicated.a.normalizedForms()),"iff duplicates nonmonotone local owners; existing multi-owner boundary");}
+            var pair=prepare(base+"pred a {all x:P | "+body+"}","a","b");check(pair.a.normalizedForms().get(0).getLocalQuantiVars().size()==(nonmonotone?2:0)
+                    &&supports(pair.a.normalizedForms()),"difference binder normalization for "+kind);
+            if(nonmonotone){var duplicated=prepare(base+"pred a {all x:P | ("+kind+" y:P-x | y in x.r) iff x in x.r}","a","b");check(supports(duplicated.a.normalizedForms()) && !duplicated.a.normalizedForms().get(0).getLocalQuantiVars().isEmpty(), "duplicated nonmonotone local owners retain coverage");}
         }
         var sameType=prepare(base+"pred a {all x:P | all z:P | z in x.r implies (one y:P-x | y in z.r)}","a","b");
         check(supports(sameType.a.normalizedForms()),"two same-type outer owners");
         corrupt(sameType,f->{var dep=domain(f).getChildren().get(0).getChildren().get(1);String other=f.getMatrixQuantiVars().stream().map(QuantiVar::getName).filter(n->!n.equals(dep.getAlphaName())).findFirst().orElseThrow();field(dep,"alphaName",other);},"same-type foreign outer owner rejected by original occurrence");
-        for(String text:List.of("pred a[z:P] {all x:P | x in z.r implies (one y:P-x | y in x.r)}","pred a {all x:P | always (x in x.r implies (one y:P-x | y in x.r))}","pred a {all x:P | x in x.r implies (one y:set(P-x) | y in x.r)}","pred a {all x:P | x in x.r implies (one disj y,z:P-x | y in x.r and z in x.r)}","pred a {all x:P | x in x.r implies (one y:x-P | y in x.r)}","pred a {all x:P | x in x.r implies (one y:x.r | y in x.r)}")){
-            var pair=prepare(base+text,"a","b");check(!supports(pair.a.normalizedForms()),"unsupported retained scope "+text);}
-        var controls=new JSONArray();for(var row:List.of(new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","49"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_rl/over/AE26k3aCggeBrqCrh_inv8","inv8","23"},new String[]{"coursesNew/both/5TvX7MDJN22SSvqyR_inv13","inv13","10"})){
+        for (var control : List.of(
+                Map.entry("pred a[z:P] {all x:P | x in z.r implies (one y:P-x | y in x.r)}", false),
+                Map.entry("pred a {all x:P | always (x in x.r implies (one y:P-x | y in x.r))}", false),
+                Map.entry("pred a {all x:P | x in x.r implies (one y:set(P-x) | y in x.r)}", false),
+                Map.entry("pred a {all x:P | x in x.r implies (one disj y,z:P-x | y in x.r and z in x.r)}", true),
+                Map.entry("pred a {all x:P | x in x.r implies (one y:x-P | y in x.r)}", true),
+                Map.entry("pred a {all x:P | x in x.r implies (one y:x.r | y in x.r)}", true))) {
+            var forms = prepare(base+control.getKey(), "a", "b").a.normalizedForms();
+            check(supports(forms)==control.getValue(), "retained domain admission "+control.getKey());
+        }
+        var controls=new JSONArray();for(var row:List.of(new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","35"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_rl/over/AE26k3aCggeBrqCrh_inv8","inv8","23"},new String[]{"coursesNew/both/5TvX7MDJN22SSvqyR_inv13","inv13","10"})){
             var pair=prepare(Files.readString(Path.of("classified-data",row[0]+".als")),row[1],row[1]+"c");for(var dir:List.of(pair,pair.reverse()))check(Canonical.distance(dir.a,dir.b)==Integer.parseInt(row[2])&&CanonicalAlloyPipeline.distance(CanonicalAlloyPipeline.prepare(dir.a),CanonicalAlloyPipeline.prepare(dir.b))==Integer.parseInt(row[2]),"prior family "+row[0]);controls.put(row[0]);}
         Files.writeString(out.resolve("checks.json"),new JSONObject().put("checks",checks).put("controls",controls).put("certificationStatus","BLOCKED").toString(2),StandardOpenOption.CREATE_NEW);System.out.println("RetainedDifferenceDomainReplayTest: "+checks+" checks passed");
     }

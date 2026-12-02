@@ -29,10 +29,9 @@ public final class UnusedBindingEvidenceTest {
     }
     private static void rejectsUnpaidSimplification() throws Exception {
         try {
-            // v3 folds contradictions before this stage. Duplicate conjuncts
-            // still reach the in-scope simplifier and exercise the paid rewrite.
+            // Inspect the parsed conjunction before v3.5 projects membership clauses.
             agent("all x:A | x in x.r and x in x.r").computeNormalForm((stage, form, forms) -> {
-                if (!stage.equals("begin-unused-binding-descope")) return;
+                if (!stage.equals("begin-nnf")) return;
                 var node = conjunction(form.getMatrixEGraph());
                 check(node != null, "Boolean control exists before simplification");
                 var children = new ArrayList<>(node.getChildren());

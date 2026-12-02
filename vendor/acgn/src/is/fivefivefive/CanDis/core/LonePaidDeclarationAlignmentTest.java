@@ -83,7 +83,10 @@ public final class LonePaidDeclarationAlignmentTest {
                 && FastPaidDeclarationAlignment.supports(one),"ONE now admits only fixed-prefix paid edits");
         for(String replacement:List.of("lone t: set Teacher","lone disj t,u: Teacher")) {
             var changed=CompUtil.parseEverything_fromString(A4Reporter.NOP,natural.replace("lone t: Teacher",replacement));
-            check(!FastPaidDeclarationAlignment.supports(prepare(changed,"inv12")),"unsupported declaration "+replacement);
+            var forms=prepare(changed,"inv12");
+            boolean disjoint=replacement.contains("disj");
+            check(FastPaidDeclarationAlignment.supports(forms)==disjoint,"source-certified group versus set-valued slot "+replacement);
+            if(disjoint) check(!FastPaidDeclarationAlignment.supportsDirectEndpoint(forms),"rigid disjoint group cannot select the exclusive direct route");
         }
         var local=CompUtil.parseEverything_fromString(A4Reporter.NOP,
                 Files.readString(Path.of("classified-data/classroom_fol/both/7TYSDPnXqtud3bjku_inv12.als"))

@@ -108,7 +108,9 @@ public final class GuardedJoinErasureReplayTest {
         reject(()->GuardedJoinSourceFiber.bindWithEvidence(oe.semanticArtifact(),other.a.normalizedForms()),"absent JOIN without complement evidence rejected");
         for(int d=0;d<2;d++)Files.writeString(out.resolve("after-"+d+".json"),replay(d==0?p:p.reverse()).toString(2),StandardOpenOption.CREATE_NEW);
         var d3=prepare(Files.readString(Path.of("classified-data/classroom_rl/both/D3n2EfPhBboewRm7z_inv14.als")),"inv14","inv14c");var de=evidence(d3.a);var db=GuardedJoinSourceFiber.bindWithEvidence(de.semanticArtifact(),d3.a.normalizedForms());
-        check(db.live().size()==1&&db.erased().isEmpty()&&db.live().values().iterator().next().premises().size()==2,"D3n2 retains both shared surviving proofs");
+        check(db.live().size()==2 && db.erased().isEmpty() && db.live().values().stream().allMatch(fiber -> fiber.premises().size()==1)
+                && db.live().values().stream().flatMap(fiber -> fiber.premises().stream()).collect(java.util.stream.Collectors.toSet())
+                        .equals(Set.copyOf(de.semanticArtifact().guardedJoinConstructions())), "D3n2 retains a separate source premise for each live JOIN");
         for(var q:List.of(d3,d3.reverse()))check(Canonical.distance(q.a,q.b)==20&&CanonicalAlloyPipeline.distance(CanonicalAlloyPipeline.prepare(q.a),CanonicalAlloyPipeline.prepare(q.b))==20,"D3n2 cost20");
         var partial=prepare(Files.readString(Path.of("docs/distance-parity-20261107/partial-join.als")),"lhs","rhs");for(var q:List.of(partial,partial.reverse()))check(Canonical.distance(q.a,q.b)==0&&CanonicalAlloyPipeline.distance(CanonicalAlloyPipeline.prepare(q.a),CanonicalAlloyPipeline.prepare(q.b))==0,"P03 guarded rotations");
         var controls=new JSONArray();for(var row:List.of(new String[]{"classroom_fol/both/wdiLn4gC6q3bbYBad_inv3","inv3","7"},new String[]{"coursesNew/correct/wnqMPtpNxnPYzru3g_inv14","inv14","16"},new String[]{"coursesNew/over/PvuBZf9iKQbBARbsj_inv14","inv14","31"})){

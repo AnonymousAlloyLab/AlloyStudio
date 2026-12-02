@@ -158,9 +158,14 @@ public final class MatrixReplay<N> {
     /** Native premises are rechecked, then the detached store is executed without search. */
     public int verifyExecutable(N left, N right, JSONObject receipt, JSONObject program) {
         int cost = verify(left, right, receipt);
-        require(MatrixProgram.verify(executionReceipt(left,right,receipt), program) == cost, "Executable matrix cost");
-        require(sourceObjects(left,right,program).similar(program.getJSONArray("sourceObjects")),
-                "Selected source object provenance");
+        var execution = executionReceipt(left, right, receipt);
+        try {
+            require(MatrixProgram.verify(execution, program) == cost, "Executable matrix cost");
+            require(sourceObjects(left,right,program).similar(program.getJSONArray("sourceObjects")),
+                    "Selected source object provenance");
+        } catch (org.json.JSONException malformed) {
+            throw new ReplayValidationException("Malformed native matrix program", malformed);
+        }
         return cost;
     }
 

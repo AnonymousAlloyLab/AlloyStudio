@@ -28,12 +28,18 @@ public final class RetainedExistentialReplayTest {
             var q=direction==0?p:p.reverse();var result=NativeOperationComparison.compare(q.left,q.right,q.exactLeft,q.exactRight);var evidence=result.evidence();
             Files.writeString(out.resolve("after-"+direction+".json"),evidence.toString(2),StandardOpenOption.CREATE_NEW);
             check(result.status()==NativeOperationComparison.Status.MATCHED,"all ordered typed actions equal: "+evidence.opt("firstDifference"));
-            check(result.bindScanCosts(new int[]{37,0,2,35},new int[]{37,0,2,35}).status()==NativeOperationComparison.Status.MATCHED,"native scalar unchanged both directions");
-            check(evidence.getInt("fastActionCount")==20 && evidence.getInt("certifiedActionCount")==20,"shorter actual sequence, including zero structural actions");
-            var actions=evidence.getJSONArray("fastActions");for(int i=0;i<2;i++)check(actions.getJSONObject(i).getString("kind").equals("update")&&actions.getJSONObject(i).getInt("cost")==1,"two actual paid declaration updates");
+            check(result.bindScanCosts(new int[]{39,0,1,38},new int[]{39,0,1,38}).status()==NativeOperationComparison.Status.MATCHED,"native scalar unchanged both directions");
+            check(evidence.getInt("fastActionCount")==24 && evidence.getInt("certifiedActionCount")==24,"shorter actual sequence, including zero structural actions");
+            var actions=evidence.getJSONArray("fastActions");
+            check(actions.getJSONObject(0).getString("stage").equals("declarationPermutation")
+                    && actions.getJSONObject(0).getInt("cost")==0,"checked declaration ordering");
+            check(actions.getJSONObject(1).getString("kind").equals(direction==0?"insert":"delete")
+                    && actions.getJSONObject(1).getInt("cost")==1,"one paid Class declaration edit");
+            check(actions.getJSONObject(2).getString("kind").equals("keep")
+                    && actions.getJSONObject(2).getInt("cost")==0,"Person coordinate retained");
             var report=evidence.getJSONObject("diagnostic");
             check(NativeOperationComparison.compareCaptured(q.left,q.right,report).status()==NativeOperationComparison.Status.MATCHED,"independent native replay on original source/type/owner/certificate premises");
-            check(report.getJSONObject("fast").getJSONObject("selectedPaidDeclarationCorrespondence").similar(new JSONObject(Map.of("_q0","_q0","_q1","_q1"))),"explicit paid correspondence, not scalar copy");
+            check(report.getJSONObject("fast").getJSONObject("selectedPaidDeclarationCorrespondence").isEmpty(),"an insertion or deletion cannot mint a paid correspondence");
             check(!evidence.getBoolean("complete")&&!evidence.getBoolean("publicSequenceLinked")&&!evidence.getBoolean("javaLeanCorrespondenceChecked"),"public certification remains blocked");
             var bad=copy(report);bad.getJSONArray("nativeOperationEndpoints").put(0,"foreign");invalid(q,bad,"foreign source");
             bad=copy(report);bad.getJSONObject("fast").getJSONObject("selectedPaidDeclarationCorrespondence").put("_q0","_q1");invalid(q,bad,"paid link corruption");
@@ -42,7 +48,7 @@ public final class RetainedExistentialReplayTest {
             bad=copy(report);bad.getJSONObject("fast").getJSONArray("phases").getJSONObject(0).getJSONObject("receipt").put("cost",34);invalid(q,bad,"matrix charge corruption");
         }
         var controls=new JSONArray();
-        for(var row:List.of(new String[]{"4g8G2qHXAbDJFACM7_inv15","inv15","49"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","20"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","49"})) {
+        for(var row:List.of(new String[]{"4g8G2qHXAbDJFACM7_inv15","inv15","49"},new String[]{"SASEHD8jPo2HgsuoJ_inv14","inv14","27"},new String[]{"JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"YKy8LYsKdapW3xqbn_inv14","inv14","22"},new String[]{"xJnitBpFv9K74WNvf_inv14","inv14","35"})) {
             var q=prepare(Path.of("classified-data",row[0].startsWith("xJnit")?"coursesOld":"classroom_fol","both",row[0]+".als"),row[1]);
             var report=DistanceReplayDiagnostics.capture(q.left,q.right,q.exactLeft,q.exactRight);
             for(String arm:List.of("fast","certified")) {
@@ -54,6 +60,6 @@ public final class RetainedExistentialReplayTest {
             controls.put(new JSONObject().put("source",row[0]).put("distance",Integer.parseInt(row[2])));
         }
         Files.writeString(out.resolve("checks.json"),new JSONObject().put("checks",checks).put("controls",controls).put("certificationStatus","BLOCKED").toString(2),StandardOpenOption.CREATE_NEW);
-        System.out.println("RetainedExistentialReplayTest: "+checks+" checks passed; original37/actions20 both directions; prior native controls retained");
+        System.out.println("RetainedExistentialReplayTest: "+checks+" checks passed; original39/actions24 both directions; prior native controls retained");
     }
 }

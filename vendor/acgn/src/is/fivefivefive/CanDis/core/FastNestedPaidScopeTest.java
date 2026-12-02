@@ -31,7 +31,12 @@ public final class FastNestedPaidScopeTest {
     }
     public static void main(String[] args)throws Exception{
         String text=Files.readString(Path.of("classified-data/coursesOld/both/xJnitBpFv9K74WNvf_inv14.als"));
-        var m=CompUtil.parseEverything_fromString(A4Reporter.NOP,text);
+        var measured=CompUtil.parseEverything_fromString(A4Reporter.NOP,text);
+        check(!FastNestedPaidScope.supportsPair(prepare(measured,"inv14"),prepare(measured,"inv14c")),
+                "the corpus predicate no longer retains the inner ALL after normalization");
+        // Keep the inner ALL dependent on the outer project so the owner mutations exercise an admitted route.
+        String retained=text.replace("ps not in s2.projects", "(ps not in s2.projects and p in s1.projects)");
+        var m=CompUtil.parseEverything_fromString(A4Reporter.NOP,retained);
         var a=prepare(m,"inv14");var b=prepare(m,"inv14c");
         check(FastNestedPaidScope.supportsPair(a,b) && FastNestedPaidScope.supportsPair(b,a),"original endpoints both directions");
         check(FastNestedPaidScope.supportsPair(NormalForm.fastComparisonViews(a),NormalForm.fastComparisonViews(b)),"detached comparison occurrence transfer");
@@ -50,7 +55,7 @@ public final class FastNestedPaidScopeTest {
                 && x.hasComparisonLocalCoordinate()).findFirst().orElseThrow();field(n,"alphaName","_q0");},"local use cannot become outer reference");
         corrupt(a,b,f->{var n=nodes(f.getMatrixEGraph()).stream().filter(x->x.getOpcode()==EGraphNode.Opcode.VARIABLE
                 && "_q0".equals(x.getAlphaName())).findFirst().orElseThrow();field(n,"comparisonLocalCoordinate",true);},"outer reference cannot acquire local marker");
-        var foreign=prepare(CompUtil.parseEverything_fromString(A4Reporter.NOP,text),"inv14");
+        var foreign=prepare(CompUtil.parseEverything_fromString(A4Reporter.NOP,retained),"inv14");
         corrupt(a,b,f->field(f,"certificationMatrixEGraphRoot",foreign.get(0).getCertificationMatrixEGraph()),"foreign original source ledger");
         var foreignType=owner(foreign.get(0)).getChildren().get(0).getChildren().get(1).getExactAlloyType();
         corrupt(a,b,f->field(owner(f).getChildren().get(0).getChildren().get(1),"exactAlloyType",foreignType),"foreign parser-module type");
@@ -62,7 +67,7 @@ public final class FastNestedPaidScopeTest {
         }
         var controls=CompUtil.parseEverything_fromString(A4Reporter.NOP,"""
                 sig A { r:set A }
-                pred base { all x:A | some x }
+                pred base { all x:A | x in x.r }
                 pred parameter[p:A] { all x:A | one y:A | all z:A-y | z in y.r and p in x.r }
                 pred temporal { all x:A | always (one y:A | all z:A-y | z in y.r and x in z.r) }
                 pred dependent { all x:A | one y:A,z:y.r | all t:A-z | t in x.r }

@@ -110,6 +110,12 @@ public final class Canonical {
             return normalizedForms;
         }
 
+        CanonicalDistance.MultiplicityOrder multiplicityOrderWith(Prepared other) {
+            return delegate.multiplicityOrderWith(other.delegate);
+        }
+
+        boolean hasMixedMultiplicityPrefix() { return delegate.hasMixedMultiplicityPrefix(); }
+
         public CallStats callStats() {
             return callStats;
         }

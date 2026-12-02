@@ -31,8 +31,16 @@ JAR_FILES = (
     'AlloyASG-Release.jar', 'AlloyASG.jar', 'AlloyParser.jar', 'alloy.jar',
     'commons-cli-1.11.0.jar', 'json-java.jar', 'slf4j-api-2.0.20.jar', 'slf4j-simple-2.0.20.jar',
 )
+# javac cannot infer the file containing a package-private certificate or the
+# replacement for a Pardinus class referenced only from inside alloy.jar.
+VENDOR_ENTRY_POINTS = (
+    'is/fivefivefive/CanDis/theory/EqualityCertificates.java',
+    'kodkod/engine/fol2sat/NestedSet.java',
+)
 REQUIRED_CLASSES = (
     'parser/ast/nodes/ModelUnit.class', 'parser/util/AlloyUtil.class',
+    'parser/ast/nodes/ResolvedCallOrigins.class', 'parser/ast/nodes/ResolvedBindingOrigins.class',
+    'kodkod/engine/fol2sat/NestedSet.class',
     'is/fivefivefive/CanDis/theory/DerivedEqualityCertificate.class',
     'is/fivefivefive/CanDis/metric/NativeRepairTrace.class',
     'is/fivefivefive/CanDis/metric/TraceResources.class',

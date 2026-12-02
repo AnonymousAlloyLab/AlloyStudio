@@ -1,4 +1,6 @@
 package is.fivefivefive.ACGN.visitor;
+
+import parser.ast.nodes.ResolvedBindingOrigins;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -14,11 +16,7 @@ import java.util.Objects;
 import edu.mit.csail.sdg.ast.Sig.PrimSig;
 import edu.mit.csail.sdg.ast.Sig;
 import edu.mit.csail.sdg.ast.Expr;
-import edu.mit.csail.sdg.ast.ExprCall;
 import edu.mit.csail.sdg.ast.ExprUnary;
-import edu.mit.csail.sdg.ast.Func;
-import edu.mit.csail.sdg.ast.VisitQuery;
-import edu.mit.csail.sdg.alloy4.Err;
 import edu.mit.csail.sdg.ast.Type;
 import edu.mit.csail.sdg.parser.CompModule;
 import is.fivefivefive.ACGN.asg.AugmentedNode;
@@ -51,6 +49,7 @@ import is.fivefivefive.ACGN.alloy.DeclRootSymbol;
 import is.fivefivefive.ACGN.alloy.DummySymbol;
 import is.fivefivefive.ACGN.test.Playground;
 import parser.ast.nodes.ModelUnit;
+import parser.ast.nodes.ResolvedCallOrigins;
 import parser.ast.nodes.OpenDecl;
 import parser.ast.nodes.SigDecl;
 import parser.ast.nodes.Predicate;
@@ -136,7 +135,6 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
     private final Map<CallableKey, Integer> forestIdsByDescriptor = new HashMap<>();
     private final Map<CallableKey, Symbol> callableTargets = new HashMap<>();
     private final Map<String, ImportedModuleDescriptor> importedModules = new HashMap<>();
-    private final Map<String, Set<Func>> parserImportedTargets = new HashMap<>();
     private String moduleIdentity = "this";
     private CompModule parserModule;
     private long nextCallOccurrenceId;
@@ -600,11 +598,13 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         Integer graphId = forest.rget(graph);
         int variableScope = graphId == null ? -Math.max(1, arg.getId()) : graphId;
         List<AugmentedNode> declaredVariables = new ArrayList<>();
+        var declarationSlots = ResolvedBindingOrigins.declaration(n);
         for (String name : n.getNames()) {
             String lexicalIdentity = "var/scope:" + arg.getId()
                     + "/slot:" + arg.allocateBindingSlot();
             VarSymbol varSym = new VarSymbol(
-                    sigSymbol.getName(), name, lexicalIdentity, variableScope, exprNode);
+                    sigSymbol.getName(), name, lexicalIdentity, variableScope, exprNode,
+                    declarationSlots.isEmpty() ? null : declarationSlots.get(declaredVariables.size()));
             if (arg.getParent() == null) {
                 // it is rootscope
                 coarseToFineBin.get(DummySymbol.DUMMY_GLOBAL_VAR).add(varSym);
@@ -614,6 +614,9 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
             uniqueNode.put(varSym, varNode);
             varNode.setMaxDownlinks(0);
             declaredVariables.add(varNode);
+        }
+        if (!declarationSlots.isEmpty()) {
+            declRoot.retainBindingVisit(new BindingVisit(declRoot, graph, declarationTimeOfVisit, null, declarationSlots));
         }
         if (declaredVariables.size() != n.getVariables().size())
             throw new IllegalStateException("Declaration names and source positions disagree");
@@ -795,6 +798,25 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         return null;
     }
 
+    /** Only this model traversal can issue a binding observation at a concrete graph visit. */
+    public static final class BindingVisit {
+        private final AugmentedNode recipient;
+        public final Multigraph graph;
+        public final int visit;
+        public final ResolvedBindingOrigins.Slot read;
+        public final List<ResolvedBindingOrigins.Slot> declaration;
+
+        private BindingVisit(AugmentedNode recipient, Multigraph graph, int visit,
+                ResolvedBindingOrigins.Slot read, List<ResolvedBindingOrigins.Slot> declaration) {
+            this.recipient = recipient;
+            this.graph = graph;
+            this.visit = visit;
+            this.read = read;
+            this.declaration = List.copyOf(declaration);
+        }
+        public boolean belongsTo(AugmentedNode node) { return recipient == node; }
+    }
+
     private void recordLeafExactType(
             AugmentedNode node,
             ExprOrFormula source,
@@ -804,11 +826,15 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         }
         Multigraph graph = scope.getAffliation();
         graph.addVertex(node);
-        recordExactType(
-                node,
-                source,
-                scope,
-                node.nextExactTypeVisit(graph));
+        int visit = node.nextExactTypeVisit(graph);
+        recordExactType(node, source, scope, visit);
+        if (node.getSymbol() instanceof VarSymbol var && var.parserBinding() != null) {
+            var leaf = parser.util.AlloyUtil.getFirstNonNOOPChild(source);
+            if (!(leaf instanceof VarExpr v) || ResolvedBindingOrigins.read(v) != var.parserBinding()) {
+                throw new IllegalStateException("Variable occurrence disagrees with its resolved binding");
+            }
+            node.retainBindingVisit(new BindingVisit(node, graph, visit, var.parserBinding(), List.of()));
+        }
     }
     private AugmentedNode visitTypeExpr(ExprOrFormula expr, ScopeTreeNode arg, int depth) {
         // TODO: Implement type expression visiting logic
@@ -1253,6 +1279,7 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
                 descriptor.arity,
                 nextCallOccurrenceId++,
                 descriptor.arityAuthority);
+        attachEndpointDefinition(callSymbol, n);
         CallVisitCapture capture = new CallVisitCapture(
                 syntactic, uniqueNode.size(), callSymbol);
         AugmentedNode callNode = capture.node();
@@ -1376,6 +1403,25 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         }
     }
 
+    /** Only the declaration-resolving visitor can issue this occurrence-specific body evidence. */
+    public static final class EndpointDefinition {
+        private final CallSymbol source;
+        private final is.fivefivefive.ACGN.alloy.RelationEndpointPredicate predicate;
+        private EndpointDefinition(CallSymbol source, is.fivefivefive.ACGN.alloy.RelationEndpointPredicate predicate) {
+            this.source = source;
+            this.predicate = predicate;
+        }
+        public CallSymbol source() { return source; }
+        public is.fivefivefive.ACGN.alloy.RelationEndpointPredicate predicate() { return predicate; }
+    }
+
+    private void attachEndpointDefinition(CallSymbol source, Call call) {
+        if (source.getKind() != CallSymbol.Kind.FORMULA || source.getDeclaredArity() != 1
+                || !source.isDeclarationBound()) return;
+        var predicate = is.fivefivefive.ACGN.alloy.RelationEndpointPredicate.resolve(parserModule, source.getSourceName(), call);
+        if (predicate != null) source.attachEndpointDefinition(new EndpointDefinition(source, predicate));
+    }
+
     /** A CALL node and its parser-owned identity captured in one construction step. */
     private static final class CallVisitCapture {
         private final AugmentedNode node;
@@ -1453,7 +1499,6 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         forestIdsByDescriptor.clear();
         callableTargets.clear();
         importedModules.clear();
-        parserImportedTargets.clear();
         String declaredModule = model.getModuleDecl() == null
                 ? null
                 : model.getModuleDecl().getModelName();
@@ -1489,7 +1534,6 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
                 registerImportedAlias(fileName, module);
             }
         }
-        indexParserImportedTargets();
     }
 
     private static CompModule parsedImport(CompModule owner, String alias,
@@ -1508,40 +1552,6 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
      * remain exact parser identities and never receive path rewriting. */
     private static String portableModuleFileName(String fileName) {
         return fileName == null ? null : fileName.replace('\\', '/');
-    }
-
-    /** Only references in the client's own parsed source authorize imports.
-     * Do not walk callee bodies or resolved command formulas: those may contain
-     * private library references unavailable to the client. This also supports
-     * older ModelUnit callers that do not retain a source NodeMap. */
-    private void indexParserImportedTargets() {
-        VisitQuery<Void> references = new VisitQuery<Void>() {
-            @Override public Void visit(ExprCall call) throws Err {
-                parserImportedTargets.computeIfAbsent(stripThisQualifier(call.fun.label),
-                        ignored -> Collections.newSetFromMap(new java.util.IdentityHashMap<>()))
-                        .add(call.fun);
-                return super.visit(call);
-            }
-        };
-        try {
-            for (Func callable : parserModule.getAllFunc()) {
-                callable.getBody().accept(references);
-                callable.returnDecl.accept(references);
-                for (edu.mit.csail.sdg.ast.Decl declaration : callable.decls) {
-                    declaration.expr.accept(references);
-                }
-            }
-            for (Sig signature : parserModule.getAllSigs()) {
-                for (edu.mit.csail.sdg.ast.Decl declaration : signature.getFieldDecls()) {
-                    declaration.expr.accept(references);
-                }
-                for (Expr fact : signature.getFacts()) fact.accept(references);
-            }
-            for (var fact : parserModule.getAllFacts()) fact.b.accept(references);
-            for (var assertion : parserModule.getAllAssertions()) assertion.expr.accept(references);
-        } catch (Err error) {
-            throw new IllegalStateException("Cannot authenticate imported call references", error);
-        }
     }
 
     private void registerImportedAlias(
@@ -1642,7 +1652,7 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
                             importedCall.member,
                             kind,
                             observedArity);
-            requireParserImportedTarget(call, importedCall, kind, signature.arity());
+            requireResolvedImport(call, importedCall, kind, signature.arity());
             return new CallableDescriptor(
                     sourceName,
                     importedCall.identity(),
@@ -1650,7 +1660,31 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
                     kind,
                     CallSymbol.ArityAuthority.TYPECHECKED_IMPORT);
         }
+        // A mutable adapter spelling must not turn a compiler-selected import into a local.
+        var original = ResolvedCallOrigins.original(call);
+        if (original != null && !original.fun.label.startsWith("this/")
+                && !parserModule.getAllFunc().makeCopy().contains(original.fun)) {
+            throw new IllegalStateException("Imported call disagrees with its resolved declaration");
+        }
         return descriptor;
+    }
+
+    private void requireResolvedImport(Call call, ImportedCall imported, CallSymbol.Kind kind, int arity) {
+        var original = ResolvedCallOrigins.original(call);
+        if (original == null || !call.getName().equals(stripThisQualifier(original.fun.label))
+                || original.fun.isPred != (kind == CallSymbol.Kind.FORMULA)) {
+            throw new IllegalStateException("Imported call disagrees with its resolved declaration");
+        }
+        if (original.fun.count() != arity || original.args.size() != arity) {
+            throw new IllegalStateException("Call arity disagrees with imported declaration for " + call.getName());
+        }
+        // The descriptor follows the exact parser-resolved open path (including
+        // nested opens). Only that module's public declaration may be called.
+        if (original.fun.isPrivate == null && imported.module.parserAuthority != null
+                && imported.module.parserAuthority.getAllFunc().makeCopy().contains(original.fun)) {
+            return;
+        }
+        throw new IllegalStateException("Imported call disagrees with its resolved module");
     }
 
     private CallableDescriptor resolveDeclaredCallable(
@@ -1735,30 +1769,6 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         }
         if (member.isEmpty()) return null;
         return new ImportedCall(module, member);
-    }
-
-    private void requireParserImportedTarget(Call call, ImportedCall imported,
-            CallSymbol.Kind kind, int arity) {
-        Set<Func> references = parserImportedTargets.get(call.getName());
-        Func matched = null;
-        if (references != null && imported.module.parserAuthority != null) {
-            for (Func declaration : imported.module.parserAuthority.getAllFunc()) {
-                if (references.contains(declaration) && declaration.isPrivate == null
-                        && declaration.count() == arity
-                        && declaration.isPred == (kind == CallSymbol.Kind.FORMULA)) {
-                    if (matched != null && matched != declaration) {
-                        throw new IllegalStateException("Ambiguous parser imported call " + call.getName());
-                    }
-                    matched = declaration;
-                }
-            }
-        }
-        Object original = call.getNodeMap() == null ? null : call.getNodeMap().findSrc(call);
-        if (matched == null || (call.getNodeMap() != null
-                && (!(original instanceof ExprCall) || ((ExprCall) original).fun != matched))) {
-            throw new IllegalStateException(
-                    "Imported call lacks a parser-authenticated public declaration: " + call.getName());
-        }
     }
 
     private static String stripThisQualifier(String name) {
@@ -2427,8 +2437,8 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
                 if (fieldSymbols.containsKey(key)) {
                     continue;
                 }
-                FieldRelation symbol = new FieldRelation(
-                        fieldName,
+                FieldRelation symbol = FieldRelation.fromParser(
+                        field,
                         source,
                         targetSignature(field.type()),
                         fieldConfiners(field));

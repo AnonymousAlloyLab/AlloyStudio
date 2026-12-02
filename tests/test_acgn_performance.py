@@ -5,10 +5,40 @@ import subprocess
 import tempfile
 import unittest
 
+from runtime_dependencies import runtime_classpath
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class AcgnPerformanceTests(unittest.TestCase):
+    def test_v35_declaration_replay_and_parallel_translation(self):
+        source = ROOT / 'vendor/acgn/src'
+        controls = {
+            'is.fivefivefive.CanDis.CallAuthorityTransitionsRegressionTest':
+                'occurrences=91 rejections=441',
+            'is.fivefivefive.CanDis.GuardedDomainCarriersTest': 'Guarded domain carrier checks passed:',
+            'is.fivefivefive.CanDis.CrossPhaseDeclarationPresentationTest':
+                'Cross-phase declaration presentations passed for both scorers and both directions',
+            'is.fivefivefive.ACGN.learn.RewarderConcurrencyTest':
+                '16 workers, 32 reward assertions passed; unrelated solver probes=0',
+        }
+        with tempfile.TemporaryDirectory(prefix='acgn-v35-controls-') as directory:
+            dependencies = runtime_classpath(ROOT)
+            subprocess.run(['javac', '-J-Xmx256m', '-J-XX:ActiveProcessorCount=2',
+                            '--release', '17', '-encoding', 'UTF-8', '-cp', dependencies,
+                            '-sourcepath', str(source), '-d', directory,
+                            str(source / 'is/fivefivefive/CanDis/theory/EqualityCertificates.java'),
+                            *(str(source / (name.replace('.', '/') + '.java')) for name in controls)],
+                           cwd=ROOT, check=True, capture_output=True, timeout=90)
+            # Keep production classes first, including the NestedSet override.
+            for name, expected in controls.items():
+                with self.subTest(control=name):
+                    result = subprocess.run(['java', '-ea', '-Xmx256m', '-XX:ActiveProcessorCount=2',
+                                             '-Djava.io.tmpdir=' + directory,
+                                             '-cp', dependencies + os.pathsep + directory, name],
+                                            cwd=ROOT, check=True, capture_output=True, text=True, timeout=90)
+                    self.assertIn(expected, result.stdout)
+
     def test_upstream_optimization_preserves_costs_and_selected_alignments(self):
         dependencies = os.pathsep.join((str(ROOT / 'build/engine/classes'), str(ROOT / 'vendor/acgn/lib/*')))
         with tempfile.TemporaryDirectory(prefix='acgn-performance-') as directory:

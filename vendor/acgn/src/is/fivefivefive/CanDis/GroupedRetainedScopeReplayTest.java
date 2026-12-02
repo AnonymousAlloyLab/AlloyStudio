@@ -46,7 +46,8 @@ public final class GroupedRetainedScopeReplayTest {
         @SuppressWarnings("unchecked") var admission=(BiPredicate<Integer,Integer>)invoke("FastDeclarationPermutation","admission",new Class[]{NormalForm.class,List.class},f,qs);
         check(!admission.test(0,1),"retained local free exchange remains excluded");
         var orders=(List<?>)invoke("FastGroupedDeclarationOrbit","orders",new Class[]{NormalForm.class,NormalForm.class,List.class},f,CanonicalDistance.prepare(p.normalizedForms()).comparisonForms().get(0),qs);
-        check(orders.size()==1,"grouped retained orbit remains identity-only");
+        check(orders.size()==2 && orders.stream().map(o -> Arrays.toString((int[])o)).collect(java.util.stream.Collectors.toSet())
+                .equals(Set.of("[0, 1]", "[1, 0]")), "grouped alignment considers both orders while free prefix exchange stays excluded");
     }
     private static JSONObject replay(Pair p,JSONObject old){
         var va=NestedPaidDeclarationReplayTest.checkedProjection(p.a,p.b);var vb=NestedPaidDeclarationReplayTest.checkedProjection(p.b,p.a);
@@ -75,8 +76,18 @@ public final class GroupedRetainedScopeReplayTest {
         for(String outer:List.of("all","some"))for(String local:List.of("one","lone")){var pair=prepare(base+"pred a {"+outer+" x,y:A | x in y.r implies ("+local+" z:B | some z)}","a","b");check(!pair.a.normalizedForms().get(0).getLocalQuantiVars().isEmpty()&&supports(pair.a.normalizedForms()),"analogous grouped/retained "+outer+"/"+local);}
         // Exact former negative from GroupedPaidDeclarationAlignmentTest.
         var oldLocal=prepare(base+"pred a {some x,y:A | x->y in r and (one z:B | some z)}","a","b");check((int)invoke("FastLocalPaidScope","checkedOwnerCount",new Class[]{NormalForm.class},oldLocal.a.normalizedForms().get(0))==1&&supports(oldLocal.a.normalizedForms()),"old blanket local negative now has both checked premises");
-        for(String text:List.of("pred a {lone x,y:A | x in y.r implies (lone z:B | some z)}","pred a {one x,y:A | x in y.r implies (one z:B | some z)}","pred a {all disj x,y:A | x in y.r implies (one z:B | some z)}","pred a {all x,y:set A | x in y.r implies (one z:B | some z)}","pred a[p:A] {all x,y:A | p in x.r and (lone z:B | some z)}","pred a {all x,y:A | always (x in y.r implies (one z:B | some z))}","pred a {all x,y:A | x in y.r implies (one disj z,w:B | z=w)}"))check(!supports(prepare(base+text,"a","b").a.normalizedForms()),"unsupported boundary "+text);
-        var controls=new JSONArray();for(var row:List.of(new String[]{"coursesNew/both/5vxYh7NCpEPMmC47p_inv14","inv14","47"},new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","49"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_rl/over/AE26k3aCggeBrqCrh_inv8","inv8","23"},new String[]{"classroom_fol/both/8dTfKqTs26w6fL87K_inv15","inv15","18"})){
+        for (var control : List.of(
+                Map.entry("pred a {lone x,y:A | x in y.r implies (lone z:B | some z)}", true),
+                Map.entry("pred a {one x,y:A | x in y.r implies (one z:B | some z)}", true),
+                Map.entry("pred a {all disj x,y:A | x in y.r implies (one z:B | some z)}", true),
+                Map.entry("pred a {all x,y:set A | x in y.r implies (one z:B | some z)}", false),
+                Map.entry("pred a[p:A] {all x,y:A | p in x.r and (lone z:B | some z)}", false),
+                Map.entry("pred a {all x,y:A | always (x in y.r implies (one z:B | some z))}", false),
+                Map.entry("pred a {all x,y:A | x in y.r implies (one disj z,w:B | z=w)}", true))) {
+            var forms = prepare(base+control.getKey(), "a", "b").a.normalizedForms();
+            check(supports(forms)==control.getValue(), "grouped retained-scope admission "+control.getKey());
+        }
+        var controls=new JSONArray();for(var row:List.of(new String[]{"coursesNew/both/5vxYh7NCpEPMmC47p_inv14","inv14","46"},new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","35"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},new String[]{"classroom_rl/over/AE26k3aCggeBrqCrh_inv8","inv8","23"},new String[]{"classroom_fol/both/8dTfKqTs26w6fL87K_inv15","inv15","18"})){
             var pair=prepare(Files.readString(Path.of("classified-data",row[0]+".als")),row[1],row[1]+"c");for(var dir:List.of(pair,pair.reverse()))check(Canonical.distance(dir.a,dir.b)==Integer.parseInt(row[2])&&CanonicalAlloyPipeline.distance(CanonicalAlloyPipeline.prepare(dir.a),CanonicalAlloyPipeline.prepare(dir.b))==Integer.parseInt(row[2]),"prior family "+row[0]);controls.put(row[0]);}
         Files.writeString(out.resolve("checks.json"),new JSONObject().put("checks",checks).put("controls",controls).put("certificationStatus","BLOCKED").toString(2),StandardOpenOption.CREATE_NEW);System.out.println("GroupedRetainedScopeReplayTest: "+checks+" checks passed");
     }

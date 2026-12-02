@@ -100,10 +100,11 @@ public final class DisjointPaidDeclarationReplayTest {
         var foreign=prepare(Files.readString(SOURCE),"inv8","inv8c");
         check(!supports(copyDeclarations(source,q->field(q.get(0),"exactAlloyType",foreign.a.normalizedForms().get(0).getMatrixQuantiVars().get(0).getExactAlloyType()))),"foreign parser-module type");
         @SuppressWarnings("unchecked") var exchange=(java.util.function.BiPredicate<Integer,Integer>)invoke("is.fivefivefive.CanDis.core.FastDeclarationPermutation","admission",new Class[]{NormalForm.class,List.class},source,source.getMatrixQuantiVars());
-        check(!exchange.test(0,1),"no incidental new free disjoint permutation route");
+        check(exchange.test(0,1) && exchange.test(1,0),"symmetric singleton declarations share a disjoint group");
         var orders=(List<?>)invoke("is.fivefivefive.CanDis.core.FastGroupedDeclarationOrbit","orders",new Class[]{NormalForm.class,NormalForm.class,List.class},source,
                 CanonicalDistance.prepare(p.a.normalizedForms()).comparisonForms().get(0),source.getMatrixQuantiVars());
-        check(orders.size()==1,"existing grouped-orbit disjoint exclusion retained");
+        check(orders.size()==2 && orders.stream().map(o -> java.util.Arrays.toString((int[])o)).collect(java.util.stream.Collectors.toSet())
+                .equals(Set.of("[0, 1]", "[1, 0]")), "grouped disjoint orbit contains exactly the identity and exchange");
         for(int direction=0;direction<2;direction++){
             var old=args.length<2?null:new JSONObject(Files.readString(Path.of(args[1]).resolve("walk-"+direction+".json")));
             var result=replay(direction==0?p:p.reverse(),old,23);
@@ -122,7 +123,7 @@ public final class DisjointPaidDeclarationReplayTest {
                 new String[]{"classroom_fol","both","wdiLn4gC6q3bbYBad_inv3","inv3","7"},
                 new String[]{"classroom_fol","both","JoNXaXfKNJzGh3BFa_inv12","inv12","22"},
                 new String[]{"classroom_fol","both","SASEHD8jPo2HgsuoJ_inv14","inv14","27"},
-                new String[]{"coursesOld","both","xJnitBpFv9K74WNvf_inv14","inv14","49"},
+                new String[]{"coursesOld","both","xJnitBpFv9K74WNvf_inv14","inv14","35"},
                 new String[]{"classroom_fol","both","YKy8LYsKdapW3xqbn_inv14","inv14","22"})){
             var pair=prepare(Files.readString(Path.of("classified-data",row[0],row[1],row[2]+".als")),row[3],row[3]+"c");
             for(var q:List.of(pair,pair.reverse())){var ca=CanonicalAlloyPipeline.prepare(q.a);var cb=CanonicalAlloyPipeline.prepare(q.b);

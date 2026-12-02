@@ -32,8 +32,9 @@ class RepositoryTests(unittest.TestCase):
                   for p in vendor.rglob('*') if p.is_file() and p.name != 'snapshot.json'}
         self.assertEqual(actual.keys(), expected.keys())
         self.assertEqual([path for path in expected if actual[path] != expected[path]], [])
-        self.assertEqual(snapshot['upstreamTag'], 'v3')
-        self.assertEqual(snapshot['commit'], '8770cb4b5f7133bad78058d9bc214f0ca36130d0')
+        self.assertEqual(snapshot['upstreamTag'], 'v3.5')
+        self.assertEqual(snapshot['commit'], 'e618529d7105c8bc0af148062a0972f0f46931e6')
+        self.assertEqual(snapshot['previousUpstreamCommit'], '8770cb4b5f7133bad78058d9bc214f0ca36130d0')
 
         patches = snapshot['localPatches']
         patch_paths = {
@@ -56,11 +57,14 @@ class RepositoryTests(unittest.TestCase):
                 'src/is/fivefivefive/CanDis/core/FastBinderOrbit.java',
                 'src/is/fivefivefive/CanDis/core/FastGroupedDeclarationOrbit.java',
                 'src/is/fivefivefive/CanDis/core/FastPaidDeclarationAlignment.java',
+                'src/is/fivefivefive/CanDis/core/FastPrefixSource.java',
                 'src/is/fivefivefive/CanDis/core/FastSetDedup.java',
                 'src/is/fivefivefive/CanDis/core/JoinSegmentation.java',
                 'src/is/fivefivefive/CanDis/core/LocalBinderTransport.java',
+                'src/is/fivefivefive/CanDis/core/LocalQuantifierRules.java',
                 'src/is/fivefivefive/CanDis/core/OrderedTreeEditDistance.java',
                 'src/is/fivefivefive/CanDis/core/SlotPermutationGroup.java',
+                'src/is/fivefivefive/CanDis/core/SourceDependencyScope.java',
                 'src/is/fivefivefive/CanDis/core/UnusedBindingEvidenceTest.java',
                 'src/is/fivefivefive/CanDis/core/V3WorkBudgetTest.java',
                 'src/is/fivefivefive/CanDis/ir/IRAgent.java',
@@ -95,8 +99,15 @@ class RepositoryTests(unittest.TestCase):
                 self.assertNotEqual(upstream_hash, expected[path])
                 self.assertEqual(upstream_bases.setdefault(path, upstream_hash), upstream_hash)
 
-        self.assertEqual(upstream_bases['src/is/fivefivefive/CanDis/core/CanonicalDistance.java'],
-                         '0bac9738024c21f47a4fd7d4f4dfde0f3ac91de616f0fd3652c5447608cc1ff1')
+        # Digest of the sorted path<TAB>SHA256<LF> records taken directly from
+        # the tagged Git blobs under src/, lib/, LICENSE and the three vendored
+        # upstream documents. Reconstruct it offline even on a deployed clone.
+        upstream_paths = sorted(expected.keys() - added_paths)
+        self.assertEqual(len(upstream_paths), 664)
+        records = ''.join(f'{path}\t{upstream_bases.get(path, expected[path])}\n'
+                          for path in upstream_paths)
+        self.assertEqual(hashlib.sha256(records.encode('utf-8')).hexdigest(),
+                         '0f762cc34da3c3ca31a40836bd89f961631b6804bde056cccfbf4cf0df9441d7')
 
     def test_no_credential_files_or_token_patterns_in_delivery_source(self):
         token = re.compile(rb'sk-(?:proj-)?[A-Za-z0-9_-]{40,}')

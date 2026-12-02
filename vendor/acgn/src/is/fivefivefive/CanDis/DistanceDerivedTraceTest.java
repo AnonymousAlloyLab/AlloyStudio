@@ -123,17 +123,17 @@ public final class DistanceDerivedTraceTest {
                 .equals("cb730511256d915356c7d3f1b3abce9058c43cbda6c5486391088ace60e3cddd"),"same retained nested family identity");
         check(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(nexts.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                 .equals("cf6db4e8e4a550061b4ae3277233d1b6725a412474cc4f16e67826a27ffd36e6"),"same retained nexts family identity");
-        pair("7Xiq-nested",nested,"inv15","inv15c",55,out,rows);
-        pair("7Xiq-nexts",nexts,"inv15","inv15c",51,out,rows);
+        pair("7Xiq-nested",nested,"inv15","inv15c",62,out,rows);
+        pair("7Xiq-nexts",nexts,"inv15","inv15c",58,out,rows);
         String body="all x:A | some x.r implies (some y,z:B | y in prevs[z])";
         String identical="open util/ordering[B]\nsig A {r:set A}\nsig B {}\npred a {"+body+"}\npred b {"+body+"}\n";
         check(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(identical.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                 .equals("76057c35a977daa0ef99b778e2cb8094cba699a175e668dc0db196c4e52d657c"),"same retained source-identical family identity");
         pair("7Xiq-identical",identical,"a","b",0,out,rows);
-        for(var row:List.of(new String[]{"coursesOld/both/7XiqRnyXeoftBf2No_inv15","inv15","51"},
+        for(var row:List.of(new String[]{"coursesOld/both/7XiqRnyXeoftBf2No_inv15","inv15","58"},
                 new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"},
                 new String[]{"classroom_fol/both/SASEHD8jPo2HgsuoJ_inv14","inv14","27"},
-                new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","49"},
+                new String[]{"coursesOld/both/xJnitBpFv9K74WNvf_inv14","inv14","35"},
                 new String[]{"coursesOld/both/2EKgnipH28DLyp8uK_inv13","inv13","15"},
                 new String[]{"coursesOld/both/3mNrsLxL8mPXSK6gH_inv13","inv13","14"},
                 new String[]{"coursesNew/correct/wnqMPtpNxnPYzru3g_inv14","inv14","16"},

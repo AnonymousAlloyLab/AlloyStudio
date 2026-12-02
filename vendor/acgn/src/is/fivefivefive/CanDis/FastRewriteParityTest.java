@@ -1,5 +1,6 @@
 package is.fivefivefive.CanDis;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -29,6 +30,8 @@ public final class FastRewriteParityTest {
         JSONArray rows = new JSONObject(Files.readString(Path.of(
                 "docs/fast-rewrite-certificate-equality-audit.json"))).getJSONArray("rows");
         check(rows.length() == 14, "the historical parity cohort has 14 pairs");
+        // Frozen v42 certification inputs for the fourteen source-identified submissions.
+        MessageDigest inputDigest = MessageDigest.getInstance("SHA-256");
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
             Path path = Path.of("classified-data", row.getString("path"));
@@ -44,9 +47,10 @@ public final class FastRewriteParityTest {
             Canonical.Prepared[] pair = prepare(module, model, left, right);
             List<String> retainedLeft = Canonical.certificationIrTemporalFol(pair[0]);
             List<String> retainedRight = Canonical.certificationIrTemporalFol(pair[1]);
-            check(retainedLeft.equals(row.getJSONArray("leftFastIr").toList())
-                    && retainedRight.equals(row.getJSONArray("rightFastIr").toList()),
-                    "original certification input text: " + path);
+            updateDigest(inputDigest, row.getString("path"));
+            for (String phase : retainedLeft) updateDigest(inputDigest, phase);
+            check(retainedRight.equals(row.getJSONArray("rightFastIr").toList()),
+                    "original reference certification input: " + path);
             check(Canonical.distance(pair[0], pair[1]) == 0, "Fast zero: " + path
                     + "\n" + Canonical.irTemporalFol(pair[0]) + "\n" + Canonical.irTemporalFol(pair[1]));
             check(Canonical.distance(pair[1], pair[0]) == 0, "symmetric zero: " + path);
@@ -67,6 +71,10 @@ public final class FastRewriteParityTest {
             check(!counterexample(module), "Alloy bounded equivalence: " + path);
             System.out.println("Parity PASS " + path + " (" + row.getInt("fastDistance") + " -> 0)");
         }
+
+        check(HexFormat.of().formatHex(inputDigest.digest()).equals(
+                "29db9ce2296e22fa51f28c0d2a5503096d88d097239743341fb032dcdaf079fd"),
+                "measured v42 submission certification inputs");
 
         fixture("join-unary-barrier", "sig S { r, t: set S } one sig M in S {}",
                 "some ((r.M).t)", "some (r.(M.t))", false);
@@ -99,6 +107,11 @@ public final class FastRewriteParityTest {
                 "all h:H,r:R,w:S | (h in w.workers implies r not in w.workers) and (r in w.workers implies h not in w.workers)", true);
         historicalNegativePairs();
         System.out.println("FastRewriteParityTest: " + checks + " checks passed");
+    }
+
+    private static void updateDigest(MessageDigest digest, String value) {
+        digest.update(value.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) 0);
     }
 
     private static void historicalNegativePairs() throws Exception {

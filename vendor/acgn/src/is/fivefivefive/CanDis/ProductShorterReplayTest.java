@@ -122,7 +122,7 @@ public final class ProductShorterReplayTest {
             if (mapping[i] >= 0) require(targets.add(mapping[i])
                     && a.bindings().get(i).declaration().sameCertifiedPayload(b.bindings().get(mapping[i]).declaration()));
         }
-        check(Arrays.equals(mapping,new int[]{0,-1,-1,-1}), "archived scoped mapping");
+        check(Arrays.equals(mapping,new int[]{-1,-1,-1,0}), "v42 scoped mapping");
         JSONObject receipt = phases.getJSONObject(0).getJSONObject("receipt");
         int matrix = checker(mapping).verify(a.matrix(),b.matrix(),receipt);
         check(matrix == 11, "shorter matrix11 independently replayed");

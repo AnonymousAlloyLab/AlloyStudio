@@ -43,7 +43,6 @@ final class CanonicalLocator {
     private static final Method FORM_LABEL = method(CanonicalDistance.class, "normalFormPath", NormalForm.class, int.class);
     private static final Method NODE_RENDER = method(CanonicalDistance.class, "eGraphFormula", EGraphNode.class);
     private static final Method BINDING_RENDER = method(CanonicalDistance.class, "quantifierFormula", QuantiVar.class);
-    private static final Method BINDING_ORDER = method(CanonicalDistance.class, "canonicalQuantifierOrder", List.class);
     private record Span(int start, int end) { }
     private record FormIndex(Map<String, Span> matrix, List<Span> bindings) { }
 
@@ -123,7 +122,6 @@ final class CanonicalLocator {
                 .put("formIndex", phase).put("start", span.start).put("end", span.end)));
     }
 
-    @SuppressWarnings("unchecked")
     private static FormIndex index(NormalForm form, int phase, String authoritative) {
         StringBuilder rendered = new StringBuilder((String) invoke(FORM_LABEL, null, form, phase)).append(" := ");
         List<QuantiVar> printedOrder = form.getMatrixQuantiVars();
@@ -142,18 +140,8 @@ final class CanonicalLocator {
         // Never trust reconstructed offsets unless the complete rendered form
         // agrees byte-for-byte (Java UTF-16 code units) with authoritative output.
         if (!rendered.toString().equals(authoritative)) throw new IllegalStateException();
-        List<QuantiVar> metricOrder = (List<QuantiVar>) invoke(BINDING_ORDER, null, printedOrder);
-        List<Span> metricBindings = new ArrayList<>();
-        boolean[] consumed = new boolean[printedOrder.size()];
-        for (QuantiVar binding : metricOrder) {
-            int found = -1;
-            for (int i = 0; i < printedOrder.size(); i++) {
-                if (!consumed[i] && printedOrder.get(i) == binding) { found = i; break; }
-            }
-            if (found < 0) throw new IllegalStateException();
-            consumed[found] = true;
-            metricBindings.add(printedBindings.get(found));
-        }
+        List<Span> metricBindings = CanonicalDistance.diagnosticDeclarationOrder(form).stream()
+                .map(printedBindings::get).toList();
         return new FormIndex(matrix, metricBindings);
     }
 

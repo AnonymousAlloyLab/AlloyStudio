@@ -98,7 +98,9 @@ public final class LocalDomainSingletonTest {
         }
         var missing = new ArrayList<>(artifact.flatConstructions()); missing.removeAll(collapsed);
         reject(()->artifact.withFlatConstructions(missing),"missing singleton evidence must fail source ledger");
-        boolean domain = artifact.classes().values().stream().flatMap(c->c.shapeWitnesses().keySet().stream())
+    }
+    private static void checkAmbientDomain(CanonicalAlloyPipeline.Prepared predicate) {
+        boolean domain = predicate.semanticArtifact().classes().values().stream().flatMap(c->c.shapeWitnesses().keySet().stream())
                 .map(CanonicalShape::node).anyMatch(n->n.operator().operator().equals("ALLOY/LOCAL-BIND-DOMAINS/FORALL")
                         && n.ports().size() == 2 && n.ports().get(0) instanceof OnePort
                         && !n.ports().get(0).support().isEmpty() && n.ports().get(1) instanceof BindBlockPort);
@@ -117,20 +119,22 @@ public final class LocalDomainSingletonTest {
         CompModule original = CompUtil.parseEverything_fromString(A4Reporter.NOP,Files.readString(Path.of(
                 "classified-data/coursesOld/both/xJnitBpFv9K74WNvf_inv14.als")));
         var x = prepare(original,"inv14"); var y = prepare(original,"inv14c"); partition(x);
-        check(Canonical.distance(x,y) == 49,"original Fast49");
+        check(Canonical.distance(x,y) == 35,"original v42 Fast distance");
         var cx = CanonicalAlloyPipeline.prepare(x); var cy = CanonicalAlloyPipeline.prepare(y);
-        check(CanonicalAlloyPipeline.distance(cx,cy) == 49 && CanonicalAlloyPipeline.distance(cy,cx) == 49,"original certified49 both directions");
+        check(CanonicalAlloyPipeline.distance(cx,cy) == 35 && CanonicalAlloyPipeline.distance(cy,cx) == 35,"original v42 certified distance in both directions");
 
         CompModule negative = CompUtil.parseEverything_fromString(A4Reporter.NOP,"""
                 sig A { r: set A }
                 pred left[p,q:set A] { one z:p | z=z }
                 pred right[p,q:set A] { one z:q | z=z }
                 pred alpha[p,q:set A] { one renamed:p | renamed=renamed }
+                pred ambient[p,q:set A] { some q and (all z:p | z->z in r and z.r in p) }
                 pred currentBlock { one a:A, b:a.r | a=b }
                 """);
         var left = CanonicalAlloyPipeline.prepare(prepare(negative,"left"));
         var right = CanonicalAlloyPipeline.prepare(prepare(negative,"right"));
         var alpha = CanonicalAlloyPipeline.prepare(prepare(negative,"alpha"));
+        checkAmbientDomain(CanonicalAlloyPipeline.prepare(prepare(negative,"ambient")));
         check(CanonicalAlloyPipeline.distance(left,alpha) == 0,"real alpha renaming of domain binder");
         check(CanonicalAlloyPipeline.distance(left,right) > 0,"different ambient domain operands must not collapse");
         for (int scope : new int[]{1,2,4}) check(solve(negative,"not (left[A,none] iff right[A,none])",scope),

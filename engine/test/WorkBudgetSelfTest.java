@@ -39,6 +39,7 @@ public final class WorkBudgetSelfTest {
                 laterCloserCandidateCannotBeTruncated(metric);
             }
             retainedClosureBound();
+            nativePermutationLimit();
             productionConstants();
         } finally {
             System.setOut(report);
@@ -197,6 +198,19 @@ public final class WorkBudgetSelfTest {
         String learner = "all " + names + " : A | " + body;
         JSONObject result = LiveFeedback.evaluate(request(learner, List.of("some A"), "canonical"));
         check(isWorkLimit(result, "canonical"), "symmetric quantifier closure is rejected before materialization");
+    }
+
+    private static void nativePermutationLimit() {
+        var pair = request("all x,y:A | x->y in r", List.of("all y,x:A | y->x in r"), "canonical");
+        String prior = System.getProperty("acgn.maxGroupElements");
+        try {
+            System.setProperty("acgn.maxGroupElements", "1");
+            check(isWorkLimit(LiveFeedback.evaluate(pair), "canonical"),
+                    "native permutation limit refuses the whole pool without a partial result");
+        } finally {
+            if (prior == null) System.clearProperty("acgn.maxGroupElements");
+            else System.setProperty("acgn.maxGroupElements", prior);
+        }
     }
 
     private static void productionConstants() {

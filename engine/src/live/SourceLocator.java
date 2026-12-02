@@ -130,14 +130,13 @@ final class SourceLocator {
             if (!insideBody(header)) return null;
             Map<String, Range> declarations = declarationsByHeader.get(header);
             if (declarations == null) return selected(header, false, true);
-            Range declaration = null;
+            Range declaration = declarations.get(binding.getOriginalName());
+            if (declaration == null) return selected(header, false, false);
             for (String name : binding.getOriginalNames()) {
                 Range candidate = declarations.get(name);
-                if (candidate == null || declaration != null && !declaration.equals(candidate))
-                    return selected(header, false, false);
-                declaration = candidate;
+                if (candidate != null && !declaration.equals(candidate)) return selected(header, false, false);
             }
-            return declaration == null ? selected(header, false, false) : selected(declaration, false, true);
+            return selected(declaration, false, true);
         }
         if (!component.equals("matrix")) return null;
         EGraphNode node = LiveTrace.learnerNode(learner, path);

@@ -46,6 +46,7 @@ async function session({ catalogue = records, viewport = { width: 1440, height: 
     const url = new URL(route.request().url());
     if (url.origin !== origin) { externalRequests.push(url.href); return route.abort(); }
     if (url.pathname === '/api/exercises') return route.fulfill({ json: { exercises: catalogue } });
+    if (url.pathname === '/api/difficulty') return route.fulfill({ status: 404 });
     if (url.pathname.startsWith('/api/exercises/')) {
       const id = decodeURIComponent(url.pathname.slice('/api/exercises/'.length));
       const record = records.find(value => value.id === id);

@@ -42,14 +42,14 @@ run under
 RUNTIME_DIRECTORIES = ('engine/src', 'vendor/acgn', 'vendor/sqlean', 'sql', 'web')
 RUNTIME_FILES = ('traffic_profile.py', 'traffic_limits.py', 'execution_profile.py', 'engine_workers.py', 'traffic_scheduler.py', 'traffic_http.py', 'traffic_decode.py', 'traffic_identity.py', 'portal_routes.py', 'server.py', 'repair_grammar.py', 'repair_language.py', 'canonical_retrieval.py', 'tutor_chat.py', 'tutor_models.py', 'luna.py', 'ai_provider.py', 'runtime_dependencies.py', 'exercise_store.py', 'exercise_sql.py',
                  'admin_auth.py', 'admin_upload.py', 'admin_luna.py', 'admin_service.py', 'candidate_store.py', 'candidate_review.py',
-                 'practice_dependencies.py', 'practice_progress.py',
+                 'practice_dependencies.py', 'practice_progress.py', 'difficulty_seeds.py', 'difficulty_store.py',
                  'scripts/configure_admin.py', 'docs/admin-setup.md', 'docs/admin-security-spec.md',
                  'scripts/manage_exercises.py', 'docs/private-exercises.md',
                  'docs/sqlite-security-spec.md', 'examples/private-exercise.json',
                  'scripts/local.sh', 'scripts/local_portal.py', 'scripts/setup.sh',
                  'scripts/run.sh', 'scripts/prepare_private_data.py',
                  'scripts/import_exercises.py', 'scripts/import_correct_pools.py',
-                 'scripts/exercise_descriptions.json')
+                 'scripts/exercise_descriptions.json', 'exercises/difficulty-seeds.json')
 
 
 def copy_runtime(checkout):
@@ -683,7 +683,7 @@ class RelocatedLocalSetupTests(unittest.TestCase):
             self.assertIsNone(shutil.which('node', path=environment['PATH']))
             self.assertIsNone(shutil.which('javac', path=environment['PATH']))
             self.assertFalse((checkout / 'build').exists())
-            self.assertFalse((checkout / 'exercises').exists())
+            self.assertEqual({p.name for p in (checkout / 'exercises').iterdir()}, {'difficulty-seeds.json'})
             self.assertFalse((base / 'ACGN').exists())
             self.assertFalse((base / 'temporary synthetic corpus').exists())
             relative_bundle = os.path.relpath(bundle, unrelated)

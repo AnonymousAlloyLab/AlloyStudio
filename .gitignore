@@ -14,6 +14,9 @@ exercises/.private-import-*/
 exercises/*.sqlite3-wal
 exercises/*.sqlite3-shm
 exercises/*.sqlite3-journal
+exercises/difficulty.local.sqlite3
+exercises/.difficulty-init-*
+exercises/difficulty-ai.local/
 exercises/.exercise-migration-*
 exercises/.exercise-restore-*/
 closure/runs/

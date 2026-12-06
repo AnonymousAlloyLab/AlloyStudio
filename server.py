@@ -27,6 +27,7 @@ from traffic_decode import strict_request_line, strict_request_headers
 from exercise_store import load_store, StoreError, parse_json, exercise_version, content_version
 from practice_dependencies import render_context, validate_plan
 from practice_progress import CompletionAuthority, ProgressError
+from difficulty_store import DifficultyStore, DifficultyUnavailable
 import candidate_store
 import repair_grammar
 from admin_auth import AuthManager, AuthError
@@ -72,6 +73,8 @@ class RouteServices:
     resolve_practice: object
     progress_status: object
     mint_completion: object
+    difficulty_ratings: object
+    rate_attempt: object
 
 
 def route_services(app):
@@ -86,7 +89,8 @@ def route_services(app):
         evaluate_behavior=app.evaluate_behavior, evidence_identity=app.evidence_identity,
         behavior_payload=app.behavior_payload, _key=app._key,
         resolve_practice=app.resolve_practice, progress_status=app.progress_status,
-        mint_completion=app.mint_completion)
+        mint_completion=app.mint_completion, difficulty_ratings=app.difficulty_ratings,
+        rate_attempt=app.rate_attempt)
 
 
 def model(record, body):
@@ -465,6 +469,7 @@ class Portal(BoundedHTTPServer):
         self.behavior_cache = self.scheduler.caches['behavior']
         self.evidence = EvidenceStore()
         self.completions = CompletionAuthority()
+        self.difficulty = DifficultyStore(self.root)
         self.engine_pool = EnginePool(self.root, self.java, feedback_workers=execution.workers, behavior_workers=1,
                                       startup_timeout=execution.startup_timeout,
                                       java_processors=execution.java_processors)
@@ -496,6 +501,38 @@ class Portal(BoundedHTTPServer):
 
     def progress_status(self, tokens, snapshot):
         return self.completions.inspect(tokens, snapshot)
+
+    def difficulty_ratings(self, snapshot):
+        return self.difficulty.get_many(snapshot.exercises.values())
+
+    def rate_attempt(self, learner, record, body, metric, evidence_token, behavior, completed,
+                     generation, channel, revision):
+        # Only an explicit check with matching evidence can contribute. A
+        # nonzero distance alone says nothing about semantic correctness.
+        if not completed and not any(category['status'] == 'sat' and category['instances']
+                                     for category in behavior['categories']
+                                     if category['id'] in ('undercoverage', 'overcoverage')):
+            return None
+        with self.snapshot_lock:
+            if self.stopping or self.generation != generation:
+                return None
+            base = self._snapshot.exercises.get(record['id'])
+            if base is None:
+                return None
+            with self.scheduler.lock:
+                if not self.scheduler.current(channel, revision):
+                    return None
+                identity = self.evidence_identity(record, body, metric, generation, channel)
+                evidence = self.evidence.get(evidence_token, identity)
+                if (not evidence or evidence.get('status') != 'ok' or evidence.get('metric') != METRICS[metric]
+                        or evidence.get('comparison', {}).get('complete') is not True):
+                    return None
+        # The accepted attempt is bound to this version. Keep disk I/O outside
+        # the locks shared with learner feedback and catalogue publication.
+        try:
+            return self.difficulty.record(base, learner, completed)
+        except DifficultyUnavailable:
+            return None
 
     def resolve_practice(self, record, tokens, snapshot):
         context = self.completions.resolve(record, tokens, snapshot)

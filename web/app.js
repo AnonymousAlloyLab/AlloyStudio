@@ -40,6 +40,7 @@ const state = {
   progressRestore: null, progressEpoch: 0,
   progressSavedAt: 0, chatEvidence: null,
   channel: null, channelPromise: null, checkFlight: null,
+  difficulties: new Map(),
 };
 const STORAGE_PREFIX = 'alloy-studio:v1:';
 const MAX_SOLVED_EXERCISES = 1000;
@@ -93,6 +94,20 @@ function readStorage(key, fallback) {
 function writeStorage(key, value) {
   try { localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value)); return true; }
   catch { state.storageAvailable = false; return false; }
+}
+
+// Created lazily for deliberate submissions. Reading it back also confirms
+// that this browser can retain the same identity on subsequent visits.
+function ratingLearner() {
+  const key = STORAGE_PREFIX + 'ratingLearner:' + APP_BASE.pathname;
+  try {
+    const previous = localStorage.getItem(key);
+    if (typeof previous === 'string' && /^[a-f0-9]{32}$/.test(previous)) return previous;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const value = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(key, value);
+    return localStorage.getItem(key) === value ? value : null;
+  } catch { return null; }
 }
 
 function progressStatus(message) { $('#progress-status').textContent = message; }
@@ -892,6 +907,71 @@ function navigateExercise(offset) {
   if (exercise) selectExercise(exercise.id);
 }
 
+function difficultyFor(exercise) {
+  const value = state.difficulties.get(exercise?.id);
+  return value && value.contentVersion === exercise?.contentVersion ? value : null;
+}
+
+function rememberDifficulty(exercise, value) {
+  if (!value || !validVersion(exercise?.contentVersion) || value.contentVersion !== exercise.contentVersion
+      || !Number.isInteger(value.rating) || value.rating < 600 || value.rating > 2400
+      || !['Introductory', 'Developing', 'Intermediate', 'Advanced', 'Expert'].includes(value.level)
+      || !['alloy4fun', 'ai', 'default'].includes(value.source)
+      || !Number.isSafeInteger(value.ratedAttempts) || value.ratedAttempts < 0) return;
+  // A catalogue GET may finish after the current exercise's rated POST.
+  const prior = difficultyFor(exercise);
+  if (value.liveAvailable === false && prior && prior.liveAvailable !== false) return;
+  if (!prior || value.ratedAttempts >= prior.ratedAttempts) state.difficulties.set(exercise.id, value);
+}
+
+function renderDifficultyDetail() {
+  const value = difficultyFor(state.exercise);
+  const panel = $('#exercise-difficulty');
+  panel.hidden = !value || state.loadingExercise;
+  if (panel.hidden) return;
+  $('#difficulty-value').textContent = `${value.level} · ${value.rating}${value.liveAvailable === false ? ' (initial estimate)' : ''}`;
+  const count = value.historicalAttempts;
+  const seed = value.source === 'alloy4fun'
+    ? (Number.isSafeInteger(count) && count > 0
+        ? `Starting estimate from ${count.toLocaleString()} classified Alloy4Fun submission${count === 1 ? '' : 's'}.`
+        : 'Starting estimate from classified Alloy4Fun submissions.')
+    : value.source === 'ai' ? 'Starting estimate from an AI judge.' : 'Started at the default rating of 1500.';
+  const history = value.liveAvailable === false ? 'Live rating history is unavailable.'
+    : `${value.ratedAttempts.toLocaleString()} rated practice attempt${value.ratedAttempts === 1 ? '' : 's'}. `
+      + 'The first conclusive Check from each browser counts for this exercise version.';
+  $('#difficulty-description').textContent = `Higher ratings indicate harder exercises. ${seed} ${history}`;
+}
+
+function renderItemDifficulty(button, exercise) {
+  const value = difficultyFor(exercise);
+  let label = button.querySelector('.exercise-item-difficulty');
+  if (value) {
+    if (!label) {
+      label = node('span', 'exercise-item-difficulty');
+      button.querySelector('.exercise-item-text').append(label);
+    }
+    label.textContent = `${value.level} · ${value.rating}`;
+  } else label?.remove();
+  button.setAttribute('aria-label', [exercise.title, exercise.group || 'Exercise',
+    ...(value ? [`Difficulty ${value.level}, rating ${value.rating}`] : []),
+    ...(button.dataset.solved === 'true' ? ['Solved'] : [])].join(', '));
+}
+
+async function loadDifficulties(catalogue) {
+  try {
+    const result = await fetchJSON('api/difficulty', { cache: 'no-store' });
+    if (catalogue !== state.exercises || !result?.exercises
+        || typeof result.exercises !== 'object' || Array.isArray(result.exercises)) return;
+    for (const exercise of catalogue) rememberDifficulty(exercise, result.exercises[exercise.id]);
+    const byId = new Map(catalogue.map(exercise => [exercise.id, exercise]));
+    for (const button of elements.list.querySelectorAll('.exercise-item')) {
+      const exercise = byId.get(button.dataset.exerciseId);
+      if (exercise) renderItemDifficulty(button, exercise);
+    }
+    renderDifficultyDetail();
+  } catch { /* Exercises and checking stay available when estimates cannot load. */ }
+}
+
 function renderExercises() {
   const visible = visibleExercises();
   renderExerciseNavigation(visible);
@@ -909,11 +989,11 @@ function renderExercises() {
     const locked = lockedExercise(exercise);
     button.dataset.solved = String(solved);
     button.dataset.locked = String(locked);
-    button.setAttribute('aria-label', `${exercise.title}, ${exercise.group || 'Exercise'}${solved ? ', Solved' : ''}`);
     if (state.exercise?.id === exercise.id) button.setAttribute('aria-current', 'page');
     const text = node('span', 'exercise-item-text');
     text.append(node('span', 'exercise-item-title', exercise.title), node('span', 'exercise-item-predicate', exercise.predicate));
     button.append(node('span', 'exercise-item-number', String(state.exercises.indexOf(exercise) + 1).padStart(2, '0')), text);
+    renderItemDifficulty(button, exercise);
     if (solved) {
       const check = node('span', 'exercise-item-solved', '✓');
       check.setAttribute('aria-hidden', 'true');
@@ -1245,6 +1325,7 @@ async function selectExercise(id, { restoring = false } = {}) {
   const controller = new AbortController();
   state.detailAbort = controller;
   state.loadingExercise = true;
+  renderDifficultyDetail();
   tutorChat.refresh();
   elements.editor.disabled = true;
   elements.check.disabled = true;
@@ -1271,6 +1352,7 @@ async function selectExercise(id, { restoring = false } = {}) {
       saveSolvedExercises();
     }
     state.loadingExercise = false;
+    renderDifficultyDetail();
     state.context = 'before';
     loadHistory();
     const legacy = state.memoryDrafts.get(id) || readStorage(`draft:${id}`, null), saved = state.savedRecords.get(id);
@@ -1329,23 +1411,28 @@ function onEdit() {
   if (elements.live.checked) scheduleFeedback();
 }
 
-function checkPredicate() {
+function checkPredicate(manual = false) {
   if (state.progressRestore) cancelProgressRestore();
   clearTimeout(state.timer);
   if (!state.exercise || elements.editor.disabled) return;
   const tokens = prerequisiteTokens(state.exercise);
   if (tokens === null) { applyPracticeLock(); return; }
   const identity = JSON.stringify([state.exercise.id, state.selection, state.metric, elements.editor.value, tokens]);
-  if (state.checkFlight?.identity === identity) return state.checkFlight.promise;
-  const flight = { identity, promise: null };
+  const rate = manual && state.difficulties.size > 0;
+  const existing = state.checkFlight;
+  if (existing?.identity === identity && (!rate || existing.rate || !existing.behaviorSent)) {
+    if (rate) existing.rate = true;
+    return existing.promise;
+  }
+  const flight = { identity, promise: null, rate, behaviorSent: false };
   state.checkFlight = flight;
-  flight.promise = runPredicateCheck().finally(() => {
+  flight.promise = runPredicateCheck(flight).finally(() => {
     if (state.checkFlight === flight) state.checkFlight = null;
   });
   return flight.promise;
 }
 
-async function runPredicateCheck() {
+async function runPredicateCheck(flight) {
   state.chatEvidence = null;
   state.progressiveHints = null;
   state.structuralCompletionEvidence = null;
@@ -1428,7 +1515,9 @@ async function runPredicateCheck() {
         ? result.evidenceToken : null;
       state.chatEvidence = { context: { exerciseId, revision, selection, body, metric }, evidenceToken, behaviorToken: null };
       tutorChat.refresh();
-      await requestBehavior({ exerciseId, body, revision, metric, ...channelField, ...(evidenceToken ? { evidenceToken } : {}) }, selection, true, metric);
+      flight.behaviorSent = true;
+      const learner = flight.rate && channel && evidenceToken ? ratingLearner() : null;
+      await requestBehavior({ exerciseId, body, revision, metric, ...channelField, ...(evidenceToken ? { evidenceToken } : {}) }, selection, true, metric, learner);
     } else if (result.status === 'unsupported' && !(Array.isArray(result.diagnostics)
       && result.diagnostics.some((diagnostic) => diagnostic?.code === 'WORK_LIMIT'))) {
       // A draft over the analysis work budget is not sent on to the solver.
@@ -1918,7 +2007,7 @@ function renderBehavior(result) {
   elements.behavior.replaceChildren(summary, bounds, samples, note, navigation, content);
 }
 
-async function requestBehavior(payload, selection, explain = false, metric = state.metric) {
+async function requestBehavior(payload, selection, explain = false, metric = state.metric, learner = null) {
   state.behaviorAbort?.abort();
   state.behaviorEvidence = null;
   const controller = new AbortController();
@@ -1930,7 +2019,7 @@ async function requestBehavior(payload, selection, explain = false, metric = sta
   let allowExplanation = true;
   try {
     if (!current()) return;
-    const result = await learnerJSON('api/behavior', payload, controller.signal, current);
+    const result = await learnerJSON('api/behavior', learner ? { ...payload, ratingLearner: learner } : payload, controller.signal, current);
     if (!current()) return;
     if (result.status === 'locked') {
       rejectPrerequisites(result, payload.prerequisiteTokens || []); allowExplanation = false; return;
@@ -1955,6 +2044,12 @@ async function requestBehavior(payload, selection, explain = false, metric = sta
       throw new Error('Behavioral feedback could not be matched to your prerequisite implementations.');
     }
     if (recordSolvedExercise(result, payload, selection, metric)) recordVerifiedImplementation(result, payload, metric);
+    if (learner && result.difficulty && result.contentVersion === state.exercise.contentVersion) {
+      rememberDifficulty(state.exercise, result.difficulty);
+      renderDifficultyDetail();
+      const item = elements.list.querySelector('.exercise-item.active');
+      if (item?.dataset.exerciseId === state.exercise.id) renderItemDifficulty(item, state.exercise);
+    }
     state.behaviorEvidence = { token: typeof result.behaviorToken === 'string' && /^[a-f0-9]{64}$/.test(result.behaviorToken) ? result.behaviorToken : null,
       instanceIds: result.categories.flatMap(category => category.instances.map((_, index) => `${category.id}-${index + 1}`)) };
     state.chatEvidence = { context: { exerciseId: payload.exerciseId, revision: payload.revision, selection, body: payload.body, metric },
@@ -2180,7 +2275,7 @@ async function initialize() {
   $('#clear-source-highlight').addEventListener('click', clearOperationHighlight);
   ['click', 'keyup', 'select'].forEach((event) => elements.editor.addEventListener(event, updateCursor));
   elements.editor.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); checkPredicate(); }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); checkPredicate(true); }
     if (event.isComposing || event.defaultPrevented) return;
     if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
@@ -2205,7 +2300,7 @@ async function initialize() {
     }
     if (event.key !== 'Escape') delete elements.editor.dataset.releaseTab;
   });
-  elements.check.addEventListener('click', checkPredicate);
+  elements.check.addEventListener('click', () => checkPredicate(true));
   elements.reset.addEventListener('click', () => {
     if (!state.exercise || elements.editor.disabled) return;
     const previous = elements.editor.value;
@@ -2259,6 +2354,8 @@ async function loadExercises() {
     const data = await fetchJSON('api/exercises', { cache: 'no-cache' });
     if (!Array.isArray(data.exercises)) throw new Error('The exercise catalog could not be read.');
     state.exercises = data.exercises;
+    state.difficulties.clear();
+    void loadDifficulties(state.exercises);
     loadSolvedExercises();
     const progress = readStorage('progress', null);
     if (progress !== null) {

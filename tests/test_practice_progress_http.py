@@ -161,6 +161,69 @@ class PracticeProgressHTTPTests(unittest.TestCase):
             _,behavior,_ = self.request('/api/behavior',dict(self.payload('A'),evidenceToken='0'*64))
         self.assertNotIn('completionToken',behavior)
 
+    def test_difficulty_updates_once_from_the_checked_draft(self):
+        _, summary, _ = self.request('/api/exercises')
+        self.assertEqual(set(summary), {'exercises'})
+        _, ratings, headers = self.request('/api/difficulty')
+        self.assertEqual(headers['Cache-Control'], 'no-store')
+        self.assertEqual(ratings['exercises']['A']['rating'], 1500)
+        learner = 'a' * 32
+        payload = self.payload('A')
+        with patch.object(self.app, '_engine', side_effect=self.engine) as engine:
+            _, feedback, _ = self.request('/api/feedback', payload)
+            checked = dict(payload, evidenceToken=feedback['evidenceToken'])
+            _, auto, _ = self.request('/api/behavior', checked)
+            self.assertNotIn('difficulty', auto)
+            _, stale, _ = self.request('/api/behavior', dict(checked, ratingLearner=learner,
+                                                             evidenceToken='0' * 64))
+            self.assertNotIn('difficulty', stale)
+            calls = engine.call_count
+            for _ in range(2):
+                _, manual, _ = self.request('/api/behavior', dict(checked, ratingLearner=learner))
+                self.assertEqual(manual['difficulty']['rating'], 1484)
+                self.assertEqual(manual['difficulty']['ratedAttempts'], 1)
+            # Sequential behavior checks refresh the LFU pools. Rating a check
+            # consumes that same observation, without a second analysis.
+            self.assertEqual([call.args[0] for call in engine.call_args_list[calls:]],
+                             ['behavior', 'behavior'])
+        _, ratings, _ = self.request('/api/difficulty')
+        self.assertEqual(ratings['exercises']['A'], manual['difficulty'])
+        self.assertNotIn(learner, json.dumps(ratings))
+
+    def test_difficulty_counts_a_counterexample_but_skips_inconclusive_feedback(self):
+        learner = 'b' * 32
+        for disagreement in (False, True):
+            def engine(kind, wire):
+                result = self.engine(kind, wire)
+                if kind == 'feedback':
+                    result['distance'] = 1
+                elif disagreement:
+                    under = next(c for c in result['categories'] if c['id'] == 'undercoverage')
+                    under.update(status='sat', instances=[instance(['Node$0'], [])])
+                    result['sampling']['positiveAccepted'] = 7
+                    result['score'] = 0.875
+                return result
+            payload = self.payload('A', body='no Node' if disagreement else 'some Node')
+            with patch.object(self.app, '_engine', side_effect=engine):
+                _, feedback, _ = self.request('/api/feedback', payload)
+                _, result, _ = self.request('/api/behavior', dict(payload, ratingLearner=learner,
+                                                                  evidenceToken=feedback['evidenceToken']))
+            if disagreement:
+                self.assertEqual(result['difficulty']['rating'], 1516)
+                self.assertEqual(result['difficulty']['ratedAttempts'], 1)
+            else:
+                self.assertNotIn('difficulty', result)
+
+    def test_rated_check_requires_channel_evidence_and_a_valid_identifier(self):
+        payload = self.payload('A')
+        with patch.object(self.app, '_engine', side_effect=AssertionError('No analysis needed')):
+            for extra in ({'ratingLearner': 'b' * 32},
+                          {'ratingLearner': 'invalid', 'evidenceToken': '0' * 64}):
+                self.assertEqual(self.request('/api/behavior', dict(payload, **extra))[0], 400)
+            checked = dict(payload, ratingLearner='b' * 32, evidenceToken='0' * 64)
+            del checked['channel']
+            self.assertEqual(self.request('/api/behavior', checked)[0], 400)
+
     def test_malformed_token_queries_and_extra_prerequisites_are_bounded(self):
         with patch.object(self.app,'_engine',side_effect=AssertionError('No solve')):
             for values in ([None], ['x'], ['x'*43]*201, ['x'*43]*2):

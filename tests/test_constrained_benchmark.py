@@ -102,6 +102,8 @@ class ConstrainedBenchmarkTests(unittest.TestCase):
         _, classes = self.fixture()
         (self.root/'exercises').mkdir()
         (self.root/'exercises/exercises.sqlite3').write_bytes(b'public database fixture')
+        (self.root/'exercises/difficulty-seeds.json').write_bytes(b'{"schemaVersion":1,"exercises":[]}')
+        (self.root/'exercises/difficulty.local.sqlite3').write_bytes(b'private ratings fixture')
         (self.root/'web').mkdir()
         (self.root/'web/index.html').write_text('public portal')
         for name in ('admin.local.json', 'openai.local.json', '.env', 'unrelated.py'):
@@ -109,6 +111,8 @@ class ConstrainedBenchmarkTests(unittest.TestCase):
         destination = self.root/'staged'
         bench.stage_public(self.root, destination, classes)
         self.assertTrue((destination/'web/index.html').is_file())
+        self.assertTrue((destination/'exercises/difficulty-seeds.json').is_file())
+        self.assertFalse((destination/'exercises/difficulty.local.sqlite3').exists())
         self.assertTrue((destination/'build/engine/classes/Worker.class').is_file())
         for name in ('admin.local.json', 'openai.local.json', '.env', 'unrelated.py'):
             self.assertFalse((destination/name).exists())

@@ -32,6 +32,10 @@
           <div class="breadcrumbs"><span>Workspace</span><span aria-hidden="true">/</span><span id="exercise-group">Predicate exercises</span></div>
           <div class="title-row"><div><div class="eyebrow">WRITE · COMPARE · REFINE</div><h1 id="exercise-title">Your next idea starts here.</h1></div><button id="download-button" class="button secondary" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"></path></svg>Download .als</button></div>
           <p id="exercise-description" class="exercise-description">Choose a predicate, write your answer, and use the feedback to improve it.</p>
+          <details id="exercise-difficulty" class="exercise-difficulty" hidden>
+            <summary>Difficulty <strong id="difficulty-value"></strong></summary>
+            <p id="difficulty-description"></p>
+          </details>
           <div class="progress-actions" role="group" aria-label="Saved progress"><button id="save-progress" class="button secondary" type="button">Export progress</button><button id="load-progress" class="button secondary" type="button">Import progress</button><button id="restore-progress" class="button secondary" type="button" hidden>Restore checks</button><button id="cancel-restore-progress" class="button secondary" type="button" hidden>Cancel restore</button><input id="progress-file" type="file" accept="application/json,.json" hidden><span id="progress-status" role="status" aria-live="polite">Code saves automatically in this browser. Export a backup to keep or move it.</span></div>
           <div id="practice-lock" class="practice-lock" role="status" hidden></div>
           <nav class="exercise-pagination" aria-label="Previous and next exercise">

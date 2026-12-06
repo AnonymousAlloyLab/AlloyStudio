@@ -43,6 +43,7 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   const asset = assets.get(url.pathname);
   if (asset) { response.writeHead(200, { 'Content-Type': asset.type }); response.end(asset.bytes); return; }
+  if (url.pathname === '/api/difficulty') return responseJSON(response, {}, 404);
   if (url.pathname === '/api/exercises' || url.pathname === '/api/exercises/traffic') {
     const etag = `"${url.pathname}-${generation}"`;
     const headers = { ETag: etag, 'Cache-Control': 'private, no-cache', 'X-Alloy-Generation': String(generation) };

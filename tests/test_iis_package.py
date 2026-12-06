@@ -165,7 +165,8 @@ class IisPackageTests(unittest.TestCase):
                      'build/engine/classes/credentials.txt', 'deploy/iis/local-secrets.ps1',
                      'vendor/acgn/lib/untracked.jar', 'secrets/openai.key', 'config/openai.json',
                      'admin.local.json', '.admin-config-fixture.tmp', 'web/admin/admin.local.json',
-                     'web/admin/upload.als', 'web/admin/drafts.json'):
+                     'web/admin/upload.als', 'web/admin/drafts.json',
+                     'exercises/difficulty.local.sqlite3', 'exercises/difficulty-ai.local/fixture.json'):
             self.write(name, 'PRIVATE_UNLISTED_SENTINEL')
         self.write('openai.local.json', json.dumps({'api_key': 'PRIVATE_UNLISTED_SENTINEL'}))
         self.write('ai.local.json', '{"PRIVATE_AI_KEY":"PRIVATE_UNLISTED_SENTINEL"}')
@@ -182,6 +183,9 @@ class IisPackageTests(unittest.TestCase):
         self.assertTrue(all(b'PRIVATE_CORRECT_EXPRESSION' not in data for name, data in entries.items()
                             if name.startswith('wwwroot/')))
         self.assertIn('backend/server.py', entries)
+        for name in ('difficulty_store.py', 'difficulty_seeds.py', 'exercises/difficulty-seeds.json',
+                     'scripts/seed_exercise_difficulty.py'):
+            self.assertEqual(entries['backend/' + name], (ROOT / name).read_bytes())
         self.assertIn('backend/execution_profile.py', entries)
         self.assertIn('backend/runtime_dependencies.py', entries)
         for module in ('repair_grammar.py', 'repair_language.py', 'canonical_retrieval.py', 'tutor_chat.py', 'tutor_models.py'):
@@ -763,6 +767,8 @@ class IisPackageTests(unittest.TestCase):
             self.assertEqual(sum(operation['cost'] for operation in feedback['operations']), feedback['distance'])
             self.assertEqual(request('/api/feedback', payload, 'https://other.example.invalid')[0], 403)
             for path in ('/server.py', '/luna.py', '/exercises/catalogue.json', '/exercises/correct-pools.json',
+                         '/difficulty_store.py', '/exercises/difficulty.local.sqlite3',
+                         '/scripts/seed_exercise_difficulty.py',
                          '/exercises/exercises.sqlite3', '/exercises/exercises.sqlite3-wal',
                          '/exercises/exercises.sqlite3-shm', '/exercises/exercises.sqlite3-journal',
                          '/sql/schema.json', '/sql/compiled-queries.json', '/exercise_store.py',

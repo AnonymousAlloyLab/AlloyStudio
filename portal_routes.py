@@ -204,6 +204,8 @@ def public_get(app, request):
     if path == '/api/health':
         return health(app)
     snapshot = app.snapshot
+    if path == '/api/difficulty':
+        return Reply.json(200, {'exercises': app.difficulty_ratings(snapshot)})
     if path == '/api/exercises':
         return Reply.public(('catalogue',), lambda: {
             'exercises': [exercise_projection(e, SUMMARY_FIELDS, snapshot)
@@ -270,7 +272,7 @@ def public_post(app, request):
     expected = {'exerciseId', 'body', 'revision'}
     optional = {'metric', 'channel', 'prerequisiteTokens'} | (
         {'behaviorToken', 'evidenceToken'} if path == '/api/explain' else
-        {'evidenceToken'} if path == '/api/behavior' else set())
+        {'evidenceToken', 'ratingLearner'} if path == '/api/behavior' else set())
     fields = set(data)
     if (not expected <= fields or not fields <= expected | optional
             or not isinstance(data['exerciseId'], str)
@@ -282,6 +284,10 @@ def public_post(app, request):
                 or re.fullmatch(r'[0-9a-f]{64}', data[name]) is None)
                    for name in ('behaviorToken', 'evidenceToken'))):
         return Reply.json(400, {'error': 'Expected exerciseId, body, and a nonnegative integer revision.'})
+    if 'ratingLearner' in data and (not isinstance(data['ratingLearner'], str)
+            or re.fullmatch(r'[0-9a-f]{32}', data['ratingLearner']) is None
+            or 'channel' not in data or 'evidenceToken' not in data):
+        return Reply.json(400, {'error': 'A rated check requires a learner identifier, channel and feedback evidence.'})
     try:
         tokens = token_list(data.get('prerequisiteTokens', []))
     except ProgressError:
@@ -329,6 +335,11 @@ def public_post(app, request):
                 result.update(completionToken=completion,
                               completionBodySha256=hashlib.sha256(data['body'].encode('utf-8')).hexdigest(),
                               completionPrerequisiteTokens=list(dependency_context.direct_tokens))
+            if 'ratingLearner' in data:
+                rating = app.rate_attempt(data['ratingLearner'], record, data['body'], metric,
+                    data['evidenceToken'], result, completion is not None, generation, channel, revision)
+                if rating is not None:
+                    result['difficulty'] = rating
     else:
         evidence_token = data.get('evidenceToken')
         if error:

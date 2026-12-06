@@ -47,7 +47,7 @@ def install_route_fixture(app, exercises, *, root=None, issue_channel=None):
     for name in ('admin_auth', 'admin', 'evidence', 'explainer', 'chat', 'cache_lock',
                  'behavior_cache', 'capture', 'diagnostics', 'evaluate',
                  'evaluate_behavior', 'evidence_identity', 'behavior_payload', '_key',
-                 'resolve_practice', 'progress_status', 'mint_completion'):
+                 'resolve_practice', 'progress_status', 'mint_completion', 'difficulty_ratings', 'rate_attempt'):
         setattr(app, name, UnexpectedCapability(name, unexpected))
     app.unexpected_route_calls = unexpected
     return app

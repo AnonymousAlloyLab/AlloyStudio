@@ -878,6 +878,12 @@ $Installed = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'backend-task.json
    do not overwrite it with the bundled seed during a routine code upgrade. Never
    copy the backend or package root into the public IIS directory.
 
+   To carry exercise difficulty forward, also preserve the installed private
+   `exercises/difficulty.local.sqlite3` and any `exercises/difficulty-ai.local/`
+   files. Copy the new `exercises/difficulty-seeds.json` from the package for
+   the bundled questions. The package includes the rating guide at
+   `backend/docs/exercise-difficulty.md`.
+
    With all database writers still stopped, apply the current data permission
    policy using the updated manager script. Older installations made this
    directory read-only, which prevents publication from the new admin page:

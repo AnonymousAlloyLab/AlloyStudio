@@ -131,7 +131,8 @@ try {
         Assert-PrivateAcl -Path $localOpenAIConfig
     }
     foreach ($name in @('server.py', 'admin_auth.py', 'admin_upload.py', 'admin_luna.py', 'admin_service.py',
-        'candidate_store.py', 'candidate_review.py', 'ai_provider.py', 'tutor_chat.py', 'tutor_models.py')) {
+        'candidate_store.py', 'candidate_review.py', 'ai_provider.py', 'tutor_chat.py', 'tutor_models.py',
+        'difficulty_store.py', 'difficulty_seeds.py')) {
         Assert-BackendWriteScope -Path (Join-Path $config.backend_root $name)
     }
     Assert-BackendWriteScope -Path $config.backend_root
@@ -300,6 +301,8 @@ try {
     foreach ($privateRoute in @('server.py', 'luna.py', 'web.config', 'exercises/catalogue.json',
         'backend/exercises/catalogue.json', 'exercises/correct-pools.json', 'backend/exercises/correct-pools.json',
         'exercises/exercises.sqlite3', 'backend/exercises/exercises.sqlite3',
+        'exercises/difficulty.local.sqlite3', 'backend/exercises/difficulty.local.sqlite3',
+        'difficulty_store.py', 'difficulty_seeds.py', 'scripts/seed_exercise_difficulty.py',
         'exercises/exercises.sqlite3-wal', 'exercises/exercises.sqlite3-shm', 'exercises/exercises.sqlite3-journal',
         'exercise_store.py', 'exercise_sql.py', 'sql/schema.json', 'sql/queries.json',
         'sql/compiled-queries.json', 'vendor/sqlean/provenance.json', 'scripts/manage_exercises.py',

@@ -46,7 +46,8 @@ const deferred = () => {
 async function check(name, operation) { await operation(); passed.push(name); }
 async function session({ origin = 'https://alloy.example', basePath = '/', catalogue = records(),
   feedback = payload => structural(payload), analyze = payload => behavior(payload),
-  viewport = { width: 1440, height: 1000 }, storage = null, publicDeployment = false } = {}) {
+  viewport = { width: 1440, height: 1000 }, storage = null, publicDeployment = false,
+  ratings, blockRatingStorage = false, inspectRequest } = {}) {
   const context = await browser.newContext({ viewport });
   await context.addInitScript(saved => {
     localStorage.setItem('alloy-studio:v1:live', 'false');
@@ -54,12 +55,26 @@ async function session({ origin = 'https://alloy.example', basePath = '/', catal
       localStorage.setItem('alloy-studio:v1:solved', JSON.stringify(saved));
     }
   }, storage);
+  if (blockRatingStorage) await context.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key.includes('ratingLearner')) throw new Error('Private storage is unavailable.');
+      return getItem.call(this, key);
+    };
+  });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) { externalRequests.push(url.href); return route.abort(); }
     const resource = '/' + url.pathname.slice(basePath.length);
     const send = json => route.fulfill({ json });
+    if (resource.startsWith('/api/') && route.request().method() === 'POST') {
+      inspectRequest?.(resource, route.request().postDataJSON());
+    }
     if (resource === '/api/exercises') return send({ exercises: catalogue });
+    if (resource === '/api/difficulty') {
+      const exercises = await ratings?.();
+      return exercises == null ? route.fulfill({ status: 404 }) : send({ exercises });
+    }
     if (resource.startsWith('/api/exercises/')) return send(catalogue.find(record => record.id === resource.slice('/api/exercises/'.length)));
     if (resource === '/api/channel') return send({ status: 'ok', channel: 'C'.repeat(43) });
     if (resource === '/api/cancel') return send({ status: 'ok' });
@@ -97,6 +112,11 @@ async function checked(page) {
   await page.waitForFunction(() => ['ok', 'error', 'timeout'].includes(document.querySelector('#behavior-state').dataset.state));
 }
 async function unsolved(item) { assert.equal(await item.getAttribute('data-solved'), 'false'); }
+
+const historyRating = (rating = 1450, ratedAttempts = 0) => ({
+  rating, level: 'Developing', source: 'alloy4fun', ratedAttempts, historicalAttempts: 320,
+  contentVersion: '3'.repeat(64),
+});
 
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
@@ -285,6 +305,97 @@ try {
       assert(checkBounds && checkBounds.x >= 0 && checkBounds.x + checkBounds.width <= 390);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.screenshot({ path: path.join(root, 'build/learner-progress/solved-mobile.png'), fullPage: true });
+    } finally { await context.close(); }
+  });
+  await check('historical-and-ai-estimates-show-their-level-rating-and-evidence', async () => {
+    const ratings = () => ({ first: historyRating(), second: { rating: 1600, level: 'Intermediate',
+      source: 'ai', contentVersion: '4'.repeat(64), ratedAttempts: 0, historicalAttempts: 0 } });
+    const { context, page, item } = await session({ ratings, basePath: '/practice/', viewport: { width: 390, height: 844 } });
+    try {
+      await item('first').getByText('Developing · 1450').waitFor();
+      assert.match(await item('first').getAttribute('aria-label'), /Difficulty Developing, rating 1450/);
+      await page.locator('#exercise-difficulty summary').click();
+      assert.match(await page.locator('#difficulty-description').innerText(), /320 classified Alloy4Fun submissions/);
+      await item('second').click();
+      await page.waitForFunction(() => document.querySelector('#difficulty-value').textContent === 'Intermediate · 1600');
+      assert.match(await page.locator('#difficulty-description').innerText(), /AI judge/);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally { await context.close(); }
+  });
+  await check('only-deliberate-checks-after-rating-discovery-send-the-browser-key', async () => {
+    const release = deferred(), calls = [];
+    let fetches = 0, manualChecks = 0;
+    const { context, page, item, editor } = await session({
+      ratings: async () => { fetches += 1; await release.promise; return { first: historyRating(),
+        second: { ...historyRating(), contentVersion: '4'.repeat(64) } }; },
+      analyze: payload => ({ ...behavior(payload), ...(payload.ratingLearner
+        ? { difficulty: ++manualChecks === 2 ? historyRating() : historyRating(1434, 1) } : {}) }),
+      inspectRequest: (resource, payload) => calls.push({ resource, payload }),
+    });
+    const explained = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api/explain');
+    try {
+      await Promise.all([explained(), page.locator('#live-feedback').check()]);
+      await Promise.all([explained(), editor.fill('lone Node')]);
+      await Promise.all([explained(), page.locator('#distance-metric').selectOption('ast')]);
+      await Promise.all([explained(), page.locator('#check-button').click()]);
+      assert(calls.some(call => call.resource === '/api/behavior'));
+      assert(calls.every(call => !('ratingLearner' in call.payload)));
+      release.resolve();
+      await item('second').getByText('Developing · 1450').waitFor();
+      await Promise.all([explained(), page.locator('#check-button').click()]);
+      const ratedCalls = () => calls.filter(call => 'ratingLearner' in call.payload);
+      const [rated] = ratedCalls();
+      assert.equal(ratedCalls().length, 1);
+      assert.equal(rated.resource, '/api/behavior');
+      assert.match(rated.payload.ratingLearner, /^[a-f0-9]{32}$/);
+      assert.equal(rated.payload.evidenceToken, 'a'.repeat(64));
+      assert.equal(rated.payload.channel, 'C'.repeat(43));
+      await item('first').getByText('Developing · 1434').waitFor();
+      await Promise.all([explained(), page.locator('#check-button').click()]);
+      assert.equal(fetches, 1);
+      assert.equal(await page.locator('#difficulty-value').innerText(), 'Developing · 1434');
+      await page.reload(); await item('first').getByText('Developing · 1450').waitFor();
+      await Promise.all([explained(), editor.press('Control+Enter')]);
+      assert.equal(fetches, 2); assert.equal(ratedCalls().length, 3);
+      assert(ratedCalls().every(call => call.resource === '/api/behavior' && call.payload.ratingLearner === rated.payload.ratingLearner));
+      assert.equal(await page.locator('#difficulty-value').innerText(), 'Developing · 1434');
+    } finally { release.resolve(); await context.close(); }
+  });
+  await check('older-or-malformed-rating-endpoints-leave-checks-and-navigation-available', async () => {
+    for (const response of [null, [], { first: { rating: 1500 } }]) {
+      let fetches = 0;
+      const calls = [];
+      const { context, page, item } = await session({
+        ratings: () => { fetches += 1; return response; },
+        inspectRequest: (resource, payload) => calls.push({ resource, payload }),
+      });
+      try {
+        await checked(page);
+        await item('second').click(); await checked(page);
+        assert.equal(fetches, 1);
+        assert.equal(await page.locator('#exercise-difficulty').isVisible(), false);
+        assert.equal(await page.locator('.exercise-item-difficulty').count(), 0);
+        assert(calls.some(call => call.resource === '/api/behavior'));
+        assert(calls.every(call => !('ratingLearner' in call.payload)));
+      } finally { await context.close(); }
+    }
+  });
+  await check('rating-storage-failure-and-obsolete-exercise-version-preserve-ordinary-checks', async () => {
+    const calls = [];
+    const { context, page } = await session({
+      ratings: () => ({ first: { ...historyRating(), contentVersion: '9'.repeat(64) },
+        second: { ...historyRating(), contentVersion: '4'.repeat(64), liveAvailable: false } }),
+      blockRatingStorage: true, inspectRequest: (resource, payload) => calls.push(payload),
+    });
+    try {
+      await checked(page);
+      assert.equal(await page.locator('#exercise-difficulty').isVisible(), false);
+      assert(calls.every(payload => !('ratingLearner' in payload)));
+      assert.equal(await page.locator('#behavior-state').getAttribute('data-state'), 'ok');
+      await page.locator('#next-exercise').click();
+      await page.getByText('Developing · 1450 (initial estimate)').waitFor();
+      await page.locator('#exercise-difficulty summary').click();
+      assert.match(await page.locator('#difficulty-description').innerText(), /Live rating history is unavailable/);
     } finally { await context.close(); }
   });
   await check('no-browser-errors-or-external-requests', async () => {

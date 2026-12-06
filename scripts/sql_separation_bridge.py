@@ -61,7 +61,7 @@ PROTECTED = {'execute','_registry','_parameters','_read_artifact','_strict_json'
 ADMIN_QUERIES = frozenset(('select_auxiliary_kind', 'select_auxiliary_item',
                           'delete_auxiliary_item', 'update_auxiliary_item',
                           'update_question_metadata', 'select_question_prose'))
-SQL_CALLERS = frozenset(('exercise_store.py', 'candidate_store.py'))
+SQL_CALLERS = frozenset(('exercise_store.py', 'candidate_store.py', 'difficulty_store.py'))
 
 
 class BridgeError(ValueError):
@@ -244,7 +244,7 @@ def extract(root=ROOT):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == 'sqlite3' and (alias.asname or relative not in
-                            {'exercise_sql.py','exercise_store.py','scripts/prepare_private_data.py'}):
+                            {'exercise_sql.py','exercise_store.py','difficulty_store.py','scripts/prepare_private_data.py'}):
                         raise BridgeError('Unregistered SQLite import')
                     if alias.name == 'exercise_sql' and (relative not in SQL_CALLERS or alias.asname != 'sql'):
                         raise BridgeError('Unregistered database adapter alias')
@@ -300,11 +300,12 @@ def extract(root=ROOT):
                                  'table':parent.args[1].value,'helper':node.id})
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in {'_rows', '_insert'}:
                 parent = parents[id(node)]
-                if (relative != 'candidate_store.py' or not isinstance(node.value, ast.Name)
+                if (relative not in ('candidate_store.py', 'difficulty_store.py') or not isinstance(node.value, ast.Name)
                         or module_aliases.get(node.value.id) != 'exercise_store'
                         or not isinstance(parent, ast.Call) or parent.func is not node
                         or len(parent.args) < 2 or not isinstance(parent.args[1], ast.Constant)
-                        or parent.args[1].value not in fields):
+                        or parent.args[1].value not in fields
+                        or relative == 'difficulty_store.py' and (node.attr != '_insert' or parent.args[1].value != 'auxiliary')):
                     raise BridgeError('Unregistered or caller-controlled qualified table selector')
                 mappings.append({'file':relative,'line':node.lineno,'kind':'literal-table-selector',
                                  'table':parent.args[1].value,'helper':node.attr})
@@ -317,10 +318,12 @@ def extract(root=ROOT):
             expression = ast.unparse(parent)
             kind = None
             if node.attr == 'connect':
-                if receiver != 'sqlite3' or relative != 'exercise_store.py':
+                if receiver != 'sqlite3' or relative not in ('exercise_store.py', 'difficulty_store.py'):
                     # Other connection APIs (HTTP sockets) have no SQL semantics.
                     if receiver == 'sqlite3': raise BridgeError('Unregistered SQLite connection')
                     continue
+                if relative == 'difficulty_store.py' and expression != 'sqlite3.connect(temporary)':
+                    raise BridgeError('Unregistered rating database construction')
                 if expression not in (
                     "sqlite3.connect(path.as_uri() + ('?mode=rw' if writable else '?mode=ro'), uri=True, timeout=LOCK_SECONDS, isolation_level=None)",
                     'sqlite3.connect(temporary)', 'sqlite3.connect(destination)'):
@@ -344,7 +347,9 @@ def extract(root=ROOT):
                     kind = 'fixed-schema'
             elif relative in SQL_CALLERS and receiver == 'connection' and node.attr == 'execute':
                 if (len(parent.args)==1 and not parent.keywords and isinstance(parent.args[0],ast.Constant)
-                        and parent.args[0].value in controls): kind = 'fixed-control'
+                        and parent.args[0].value in controls
+                        and (relative != 'difficulty_store.py' or parent.args[0].value in
+                             ('BEGIN', 'BEGIN IMMEDIATE', 'PRAGMA busy_timeout = 100'))): kind = 'fixed-control'
             elif relative in SQL_CALLERS and receiver == 'sql' and node.attr == 'execute':
                 if relative == 'exercise_store.py' and expression in ("sql.execute(connection, 'select_' + table)",
                     "sql.execute(connection, 'insert_' + table, tuple((values[field] for field in sql.FIELDS[table])))"):
@@ -352,6 +357,8 @@ def extract(root=ROOT):
                 elif (len(parent.args) == 3 and not parent.keywords
                       and isinstance(parent.args[0], ast.Name) and parent.args[0].id == 'connection'
                       and isinstance(parent.args[1], ast.Constant) and parent.args[1].value in ADMIN_QUERIES
+                      and (relative != 'difficulty_store.py' or parent.args[1].value in
+                           ('select_auxiliary_item', 'update_auxiliary_item'))
                       and isinstance(parent.args[2], ast.Tuple)
                       and len(parent.args[2].elts) == next(len(q['parameters']) for q in queries
                                                         if q['id'] == parent.args[1].value)):

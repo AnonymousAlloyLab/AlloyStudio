@@ -4,6 +4,10 @@ A local web portal for practicing Alloy predicates using the ACGN / CanDis
 canonical metric or raw AST Zhang–Shasha distance. It includes 181 exercises, live feedback, redacted edit
 operations, the learner's canonical form, saved drafts, and configurable AI guidance.
 
+Each exercise shows an Elo-style difficulty seeded from classified Alloy4Fun
+submissions and updated by the first decisive manual check per browser and
+exercise version. New exercises can start with an AI estimate. [Exercise difficulty](docs/exercise-difficulty.md)
+
 **Development backend update**
 
 This checkout uses ACGN / CanDis v3.5. Canonical is the default distance.

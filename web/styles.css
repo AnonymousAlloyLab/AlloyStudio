@@ -164,3 +164,9 @@
 .tutor-viewing-history #tutor-messages,.tutor-viewing-history .tutor-suggestion-area,.tutor-viewing-history .tutor-composer{display:none}
 .tutor-history-content p{user-select:text}
 .tutor-history-content button{font-size:10px;border:1px solid #dbe0eb;border-radius:5px;padding:5px 9px;background:#fff;color:#635481;margin-top:8px}
+
+.exercise-item-difficulty { color: #4f6278; font-size: 10px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.exercise-difficulty { margin: 8px 0; font-size: 12px; color: #526177; }
+.exercise-difficulty summary { width: fit-content; padding: 4px 0; }
+.exercise-difficulty strong { margin-inline-start: 5px; color: #35445a; font-weight: 600; }
+.exercise-difficulty p { max-width: 58ch; margin: 2px 0 8px; line-height: 1.55; }

@@ -97,7 +97,12 @@ class SqlSeparationMutationTests(unittest.TestCase):
         result = bridge.extract(self.root)
         self.assertEqual(result, self.baseline)
         self.assertEqual(len(result['registry']), 16)
-        self.assertEqual(len(result['mappings']), 48)
+        self.assertEqual(len(result['mappings']), 56)
+        ratings = [entry for entry in result['mappings'] if entry['file'] == 'difficulty_store.py']
+        self.assertEqual(len(ratings), 8)
+        self.assertEqual({entry['kind'] for entry in ratings},
+                         {'literal-table-selector', 'registered-literal-query', 'fixed-control',
+                          'fixed-database-connection'})
         self.assertIn('candidate_store.py', result['sources'])
         self.assertIn('candidate_review.py', result['sources'])
         self.assertIn('web/admin/app.js', result['sources'])

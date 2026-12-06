@@ -65,6 +65,7 @@ async function session({ basePath = '/', disabled = false, mismatch = false, pre
     if (resource.startsWith('/api/')) calls.push({ resource, payload });
     const send = async data => { try { await route.fulfill({ json: data }); } catch (error) { if (!/closed|aborted|canceled|cancelled/i.test(error.message)) throw error; } };
     if (resource === '/api/exercises') return send({ exercises: records });
+    if (resource === '/api/difficulty') return route.fulfill({ status: 404 });
     if (resource.startsWith('/api/exercises/')) return send(records.find(record => record.id === resource.split('/').at(-1)));
     if (resource === '/api/channel') return send({ status: 'ok', channel: String.fromCharCode(99 + channelNumber++).repeat(43) });
     if (resource === '/api/cancel') return send({ status: 'ok' });

@@ -56,6 +56,7 @@ async function session({ saved = null, records = makeRecords(), malformedSlots =
     if (url.origin !== origin) { errors.push(`External request: ${url}`); return route.abort(); }
     const send = (json, status = 200) => route.fulfill({ json, status });
     if (url.pathname === '/api/exercises') return send({ exercises: records.map(({ dependencySlots, ...record }) => record) });
+    if (url.pathname === '/api/difficulty') return route.fulfill({ status: 404 });
     if (url.pathname.startsWith('/api/exercises/')) {
       const record = records.find(value => value.id === decodeURIComponent(url.pathname.slice('/api/exercises/'.length)));
       return send(malformedSlots && record.id === 'B' ? { ...record, dependencySlots: record.dependencySlots.map(slot => ({ ...slot, start: slot.start + 1 })) } : record);

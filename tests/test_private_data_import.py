@@ -219,8 +219,10 @@ class PrivateDataImportTests(unittest.TestCase):
         for directory in ('scripts', 'engine/src', 'vendor/acgn', 'vendor/sqlean', 'sql', 'web', 'deploy/iis', 'docs', 'examples'):
             shutil.copytree(ROOT / directory, self.root / directory,
                             ignore=shutil.ignore_patterns('__pycache__'))
+        (self.root / 'exercises').mkdir(exist_ok=True)
+        shutil.copy2(ROOT / 'exercises/difficulty-seeds.json', self.root / 'exercises/difficulty-seeds.json')
         shutil.copy2(ROOT / 'engine/build.sh', self.root / 'engine/build.sh')
-        for name in ('traffic_profile.py', 'traffic_limits.py', 'execution_profile.py', 'engine_workers.py', 'traffic_scheduler.py', 'traffic_http.py', 'traffic_decode.py', 'traffic_identity.py', 'portal_routes.py', 'server.py', 'repair_grammar.py', 'repair_language.py', 'canonical_retrieval.py', 'tutor_chat.py', 'tutor_models.py', 'luna.py', 'ai_provider.py', 'runtime_dependencies.py', 'exercise_store.py', 'exercise_sql.py', 'practice_dependencies.py', 'practice_progress.py', 'admin_auth.py', 'admin_upload.py', 'admin_luna.py', 'admin_service.py', 'candidate_store.py', 'candidate_review.py', 'openai.example.json', 'ai.example.json', 'LICENSE'):
+        for name in ('traffic_profile.py', 'traffic_limits.py', 'execution_profile.py', 'engine_workers.py', 'traffic_scheduler.py', 'traffic_http.py', 'traffic_decode.py', 'traffic_identity.py', 'portal_routes.py', 'server.py', 'repair_grammar.py', 'repair_language.py', 'canonical_retrieval.py', 'tutor_chat.py', 'tutor_models.py', 'luna.py', 'ai_provider.py', 'runtime_dependencies.py', 'exercise_store.py', 'exercise_sql.py', 'practice_dependencies.py', 'practice_progress.py', 'difficulty_seeds.py', 'difficulty_store.py', 'admin_auth.py', 'admin_upload.py', 'admin_luna.py', 'admin_service.py', 'candidate_store.py', 'candidate_review.py', 'openai.example.json', 'ai.example.json', 'LICENSE'):
             shutil.copy2(ROOT / name, self.root / name)
         shutil.copy2(ROOT / 'package.json', self.root / 'package.json')
         allowed = ('PATH', 'SYSTEMROOT', 'WINDIR', 'TMP', 'TEMP', 'TMPDIR', 'HOME',

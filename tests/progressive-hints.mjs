@@ -69,6 +69,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (url.pathname === '/api/exercises') return send(response, { exercises: records });
+  if (url.pathname === '/api/difficulty') { response.writeHead(404); response.end(); return; }
   if (url.pathname.startsWith('/api/exercises/')) return send(response, records.find(record => record.id === url.pathname.split('/').at(-1)));
   let raw = ''; for await (const chunk of request) raw += chunk;
   const payload = raw ? JSON.parse(raw) : {};

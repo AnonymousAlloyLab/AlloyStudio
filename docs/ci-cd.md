@@ -14,6 +14,10 @@ For a release, verify the commit SHA and conclusion of each run. A maintainer pu
 
 Linux CI downloads the pinned Lean distribution during setup, verifies its SHA-256, and runs the proof checks offline. The Python suite treats a missing Lean toolchain as a failed check. Historical mechanical closure applies to the inputs recorded with each proof. [Closure and source freshness](../closure/README.md)
 
+For a local replay of the historical charged-work proof, run `python3 scripts/replay_work_budget.py`. It verifies the frozen inputs and runs a private copy under `build/work-budget-replay-*/`. Running the verifier directly inside the historical snapshot would write new reports into that snapshot. The reward and LFU replay already uses `build/reward-replay/`.
+
+Linux CI requires all five dashboard results to be current for the workflow commit. A tracked edit or an untracked file outside the ignored paths still makes the dashboard stale. A successful proof replay does not renew historical verification for the current source.
+
 Workflows disable live OpenAI calls, pin actions by commit, and use read-only repository permissions. CI publishes dashboard summaries with check names, counts, revision, and validated failure locations. The native IIS artifact contains its sanitized deployment summary. The artifact upload lists exclude private packages, credentials, and raw test output.
 
 ## Reproduce the dashboard locally

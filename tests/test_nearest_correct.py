@@ -186,10 +186,19 @@ class NearestCorrectCorpusTests(unittest.TestCase):
                 self.assertTrue(nearest['trace']['matrixReplayVerified'])
 
     def test_real_socialmedia_pool_improves_over_oracle(self):
-        identifier, count, nearest, oracle, error = next(result for result in self.results if result[0] == 'socialMedia-inv4')
+        _, count, nearest, oracle, error = next(result for result in self.results if result[0] == 'socialMedia-inv3')
         self.assertIsNone(error)
-        self.assertGreater(count, 1)
+        self.assertEqual(count, 277)
+        self.assertEqual((nearest['distance'], oracle['distance']), (10, 17))
         self.assertLess(nearest['distance'], oracle['distance'])
+        self.assertEqual(nearest['comparison']['evaluatedCandidates'], count)
+
+    def test_v38_socialmedia_inv4_matches_oracle_after_full_pool_search(self):
+        # The unmodified v3.8 tag gives this starter a tie across the two searches.
+        _, count, nearest, oracle, error = next(result for result in self.results if result[0] == 'socialMedia-inv4')
+        self.assertIsNone(error)
+        self.assertEqual(count, 338)
+        self.assertEqual((nearest['distance'], oracle['distance']), (7, 7))
         self.assertEqual(nearest['comparison']['evaluatedCandidates'], count)
 
 

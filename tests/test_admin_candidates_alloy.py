@@ -22,7 +22,9 @@ class CandidateAlloyIntegrationTests(unittest.TestCase):
         fixture(self.root)
         self.snapshot=store.load_store(self.root)
         self.record=next(iter(self.snapshot.exercises.values()))
-        self.body='all n: Node | n not in n.adj'
+        # v3.8 already rewrites "n not in n.adj" to the no-self-edge oracle.
+        # The subset form is equivalent but still needs approval for a zero in both metrics.
+        self.body='all n: Node | n.adj in Node - n'
         self.classpath=runtime_classpath(ROOT)
         self.path_patch=patch('exercise_store.runtime_classpath',return_value=self.classpath)
         self.path_patch.start()

@@ -3,6 +3,7 @@ package is.fivefivefive.CanDis.core;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -47,7 +48,7 @@ public record PaidDeclarationPresentation(int sourcePhase, List<Integer> sourceO
         return isTernary() && (distinctBaseOrders(left.get(sourcePhase)) || distinctBaseOrders(right.get(targetPhase)));
     }
 
-    private static boolean distinctBaseOrders(NormalForm phase) {
+    static boolean distinctBaseOrders(NormalForm phase) {
         var variables = phase.getMatrixQuantiVars();
         for (var a : variables) for (var b : variables) {
             var x = a.getCardinality();
@@ -122,9 +123,34 @@ public record PaidDeclarationPresentation(int sourcePhase, List<Integer> sourceO
     }
 
     private static boolean retainsOriginalSlot(List<QuantiVar> other, QuantiVar q) {
-        var slot = q.getDeclarationFrames().get(0).tupleSlot();
-        return other.stream().anyMatch(x -> q.getBindingPath().equals(x.getBindingPath())
-                && sameSlotPayload(q, x) && x.getDeclarationFrames().get(0).tupleSlot() == slot);
+        return other.stream().anyMatch(x -> sameOriginalSlot(q, x));
+    }
+
+    private static boolean sameOriginalSlot(QuantiVar a, QuantiVar b) {
+        return a.getBindingPath().equals(b.getBindingPath()) && sameSlotPayload(a, b)
+                && a.getDeclarationFrames().get(0).tupleSlot() == b.getDeclarationFrames().get(0).tupleSlot();
+    }
+
+    /** A charge outside an unchanged non-singleton run cannot exchange its surviving slots. */
+    static boolean hasUnfundedRigidExchange(List<QuantiVar> source, List<QuantiVar> target, Map<String, String> mapping) {
+        if (source.size() != target.size() || source.size() > FastGroupedDeclarationOrbit.MAX_BINDINGS
+                || java.util.stream.Stream.concat(source.stream(), target.stream()).noneMatch(q ->
+                    q.getQuantifier() == QuantiVar.Quantifier.ONE || q.getQuantifier() == QuantiVar.Quantifier.LONE))
+            return false;
+        for (int i = 0; i < source.size(); i++) {
+            var a = source.get(i);
+            if (a.getCardinality() == QuantiVar.Cardinality.ONE || !sameOriginalSlot(a, target.get(i))) continue;
+            String linked = mapping.get(a.getName());
+            if (linked == null || linked.equals(target.get(i).getName())) continue;
+            for (int j = 0; j < target.size(); j++) {
+                var b = target.get(j);
+                if (linked.equals(b.getName()) && sameSlotPayload(a, b) && sameOriginalSlot(source.get(j), b)
+                        && a.getDeclarationFrames().get(0).sharesParsedQuantifierWith(source.get(j).getDeclarationFrames().get(0))
+                        && b.getDeclarationFrames().get(0).sharesParsedQuantifierWith(target.get(i).getDeclarationFrames().get(0)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static boolean sameSlotPayload(QuantiVar a, QuantiVar b) {
@@ -135,6 +161,19 @@ public record PaidDeclarationPresentation(int sourcePhase, List<Integer> sourceO
                 && a.getExactAlloyType() != null && a.getExactAlloyType().equals(b.getExactAlloyType())
                 && a.getExactAlloyType().ancestryAlternatives().equals(b.getExactAlloyType().ancestryAlternatives())
                 && x.size() == 1 && y.size() == 1 && x.get(0).domain().equals(y.get(0).domain());
+    }
+
+    /** A zero-charge permutation inside a single parsed product retains each original range. */
+    public static boolean independentNonunitSiblings(QuantiVar a, QuantiVar b) {
+        if (a == b || a.getCardinality() == QuantiVar.Cardinality.ONE || !sameSlotPayload(a, b)
+                || a.getDisjointnessClass() != 0 || (a.getQuantifier() != QuantiVar.Quantifier.ALL
+                    && a.getQuantifier() != QuantiVar.Quantifier.SOME)) return false;
+        var x = a.getDeclarationFrames().get(0);
+        var y = b.getDeclarationFrames().get(0);
+        var owner = x.owner();
+        return owner == y.owner() && x.variable() == a && y.variable() == b
+                && x.sharesParsedQuantifierWith(y) && x.dependencies().isEmpty() && y.dependencies().isEmpty()
+                && owner.retainedDeclarationDomain(x) && owner.retainedDeclarationDomain(y);
     }
 
     public static List<PaidDeclarationPresentation> candidates(List<NormalForm> left, List<NormalForm> right) {

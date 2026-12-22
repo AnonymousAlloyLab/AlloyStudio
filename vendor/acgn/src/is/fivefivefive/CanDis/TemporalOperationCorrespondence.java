@@ -199,6 +199,55 @@ final class TemporalOperationCorrespondence {
             map.put(path,new Pair(fast,cert,token));
             for(int i=0;i<children.size();i++)node(children.get(i),cert.children().get(i),phase,path+"/child/"+i,map);
         }
+        void checkDomainGuards(int phase, JSONArray supplied, String side, JSONObject fast, JSONObject certified,
+                JSONArray evidence) {
+            var issuer = forms.get(phase).comparisonSource();
+            var original = GuardedDomainCarriers.slots(issuer, true);
+            require(original.similar(supplied), "Temporal domains differ from the issuing declarations");
+            var comparison = forms.get(phase);
+            for (Object value : GuardedDomainCarriers.slots(comparison, true)) {
+                var slot = (JSONObject) value;
+                var issued = original.getJSONObject(slot.getInt("ordinal"));
+                require(issued.getString("kind").equals(slot.getString("kind"))
+                        && issued.getJSONArray("ownerOrdinals").similar(slot.getJSONArray("ownerOrdinals"))
+                        && issued.getLong("variableOccurrence") == slot.getLong("variableOccurrence")
+                        && issued.getLong("declarationOccurrence") == slot.getLong("declarationOccurrence"),
+                        "Temporal guard has a foreign declaration owner");
+                if (!"matrix-membership".equals(slot.getString("kind"))) continue;
+                var originalGuard = GuardedDomainCarriers.guardAt(issuer, issued);
+                var guard = GuardedDomainCarriers.guardAt(comparison, slot);
+                var paths = nodes.get(phase).entrySet().stream()
+                        .filter(entry -> entry.getValue().fast == guard && !entry.getKey().contains("/alternative/")).toList();
+                require(paths.size() == 1 && guard.getSourceOccurrenceLineage() == originalGuard.getSourceOccurrenceLineage(),
+                        "Missing or ambiguous temporal membership occurrence");
+                var path = paths.get(0).getKey();
+                var read = nodes.get(phase).get(path + "/child/0");
+                require(read != null && read.certified.originalSourceOccurrence() == originalGuard.getChildren().get(0)
+                        && read.fast.getSourceOccurrenceLineage() == originalGuard.getChildren().get(0).getSourceOccurrenceLineage(),
+                        "Temporal guard does not read its original typed binder occurrence");
+                evidence.put(new JSONObject().put("side", side).put("phase", coordinates.get(phase))
+                        .put("ordinal", slot.getInt("ordinal")).put("ownerOrdinals", slot.getJSONArray("ownerOrdinals"))
+                        .put("matrixPath", path).put("occurrence", slot.getLong("occurrence"))
+                        .put("fastAction", guardAction(fast, phase, side, path))
+                        .put("certifiedAction", guardAction(certified, phaseJoin.certified(phase), side, path)));
+            }
+        }
+        private static int guardAction(JSONObject arm, int phase, String side, String path) {
+            var operations = arm.getJSONArray("phases").getJSONObject(phase).getJSONObject("program").getJSONArray("operations");
+            int found = -1;
+            for (int i = 0; i < operations.length(); i++) {
+                var op = operations.getJSONObject(i);
+                if (op.isNull(side) || op.getString("kind").equals("select")) continue;
+                var location = op.getString(side);
+                boolean wholeSubtree = op.isNull(side.equals("source") ? "target" : "source");
+                if (path.equals(location) || wholeSubtree && path.startsWith(location + "/")) {
+                    require(found < 0, "Duplicate selected temporal guard edit");
+                    found = i;
+                }
+            }
+            require(found >= 0, "Selected temporal matrix program omits a declaration guard");
+            return found;
+        }
         JSONArray localOwnerEvidence() {
             var out=new JSONArray();
             for(int i=0;i<localOwners.size();i++)out.put(new JSONObject().put("phase",coordinates.get(i)).put("correspondence",localOwners.get(i).json()));
@@ -272,6 +321,15 @@ final class TemporalOperationCorrespondence {
                 .put("endpointCorrespondenceChecked",true).put("sourceCertificatesChecked",true).put("fixedChoiceReplaysChecked",true)
                 .put("allNativeEntriesRetained",true).put("literalOneToOneOperationLists",false)
                 .put("constructionIsNotRepair",true).put("sourcePhases",left.coordinates).put("targetPhases",right.coordinates);
+        var domains = fa.optJSONObject("temporalCoScopedDomains");
+        if (domains != null) {
+            int phase = domains.getInt("phaseIndex");
+            require(phase >= 0 && phase < left.forms.size() && phase < right.forms.size(), "Foreign temporal domain issuer");
+            var guards = new JSONArray();
+            left.checkDomainGuards(phase, domains.getJSONArray("source"), "source", fa, ca, guards);
+            right.checkDomainGuards(phase, domains.getJSONArray("target"), "target", fa, ca, guards);
+            out.put("temporalDomainGuardActions", guards);
+        }
         out.put("sourceLocalOwners",left.localOwnerEvidence()).put("targetLocalOwners",right.localOwnerEvidence());
         out.put("fastIdentityRepresentationSteps",fastIdentities).put("certifiedIdentityRepresentationSteps",certifiedIdentities);
         boolean equal=first==x.length()&&first==y.length();out.put("orderedBlockEffectsEqual",equal);

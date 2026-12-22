@@ -106,10 +106,12 @@ public final class EmptyCallArgumentPaidReplayTest {
         var local=prepare(base+"pred a {all x:A | x in x.r implies (one y:A | x in max[y])}","a","b");
         check(supports(local.a)&&!FastLocalPaidScope.checkedCalls(local.a.normalizedForms().get(0)).isEmpty(),"retained imported local argument with actual owner");sourcePremises(local.a);
         for(var direction:List.of(local,local.reverse()))check(NativeOperationComparison.compare(direction.a,direction.b,CanonicalAlloyPipeline.prepare(direction.a),CanonicalAlloyPipeline.prepare(direction.b)).status()==NativeOperationComparison.Status.MATCHED,"local imported call replay both directions");
-        for(var control:List.of(Map.entry("pred a[z:A] {all x:A | max[x] in z}",NativeOperationComparison.Status.UNCHECKABLE),
+        var expandedCallStatus = CanonicalDistance.VERSION.equals("typed-fast-distance-v38-selected-temporal-references")
+                ? NativeOperationComparison.Status.UNCHECKABLE : NativeOperationComparison.Status.MATCHED;
+        for(var control:List.of(Map.entry("pred a[z:A] {all x:A | max[x] in z}",expandedCallStatus),
                 Map.entry("pred a {all x:A | always x in max[x]}",NativeOperationComparison.Status.MATCHED),
                 Map.entry("pred a {all x:A | x in max[min[x]]}",NativeOperationComparison.Status.MATCHED),
-                Map.entry("pred a {all x:A | x in max[x+x.r]}",NativeOperationComparison.Status.UNCHECKABLE))) {
+                Map.entry("pred a {all x:A | x in max[x+x.r]}",expandedCallStatus))) {
             var q=prepare(base+control.getKey(),"a","b");check(!supports(q.a),"legacy paid-prefix helper scope unchanged");
             var result=NativeOperationComparison.compare(q.a,q.b,CanonicalAlloyPipeline.prepare(q.a),CanonicalAlloyPipeline.prepare(q.b));
             check(result.status()==control.getValue(),"retained expression gaps versus checked temporal imported-call owner");
@@ -121,7 +123,7 @@ public final class EmptyCallArgumentPaidReplayTest {
                     check(evidence.getBoolean("allNativeEntriesRetained"), "temporal bound-call paid/zero operations retained");
                 else
                     check(evidence.getJSONArray("fastActions").length()==7
-                            && evidence.getJSONArray("fastActions").similar(evidence.getJSONArray("certifiedActions")), "seven ordered nested-call actions");
+                            && evidence.getJSONArray("fastActions").similar(evidence.getJSONArray("certifiedActions")), "seven ordered call actions");
             }
         }
         var controls=new JSONArray();for(var row:List.of(new String[]{"coursesOld/both/2EKgnipH28DLyp8uK_inv13","inv13","15"},new String[]{"coursesNew/correct/wnqMPtpNxnPYzru3g_inv14","inv14","16"},new String[]{"coursesNew/both/5TvX7MDJN22SSvqyR_inv13","inv13","10"},new String[]{"coursesNew/both/LJrfWwJdKiTdyytci_inv14","inv14","26"},new String[]{"coursesNew/both/5vxYh7NCpEPMmC47p_inv14","inv14","46"},new String[]{"classroom_fol/both/JoNXaXfKNJzGh3BFa_inv12","inv12","22"})){

@@ -307,8 +307,9 @@ public final class EGraphAblationStudy {
         if (left == null || right == null) {
             throw new IllegalStateException("Could not find both predicate graphs in MASG forest");
         }
-        Canonical.Prepared leftPrepared = Canonical.prepare(left);
-        Canonical.Prepared rightPrepared = Canonical.prepare(right);
+        var roots = Canonical.prepareTogether(left,right);
+        Canonical.Prepared leftPrepared = roots.left();
+        Canonical.Prepared rightPrepared = roots.right();
         int leftSize = Canonical.canonicalFormSize(leftPrepared);
         int rightSize = Canonical.canonicalFormSize(rightPrepared);
         result.representationUnits = leftSize + rightSize;
@@ -334,8 +335,9 @@ public final class EGraphAblationStudy {
         if (left == null || right == null) {
             throw new IllegalStateException("Could not find both predicate graphs in MASG forest");
         }
-        Canonical.Prepared leftNormalized = Canonical.prepare(left);
-        Canonical.Prepared rightNormalized = Canonical.prepare(right);
+        var roots = Canonical.prepareTogether(left,right);
+        Canonical.Prepared leftNormalized = roots.left();
+        Canonical.Prepared rightNormalized = roots.right();
         CanonicalAlloyPipeline.Prepared leftPrepared =
                 CanonicalAlloyPipeline.prepare(leftNormalized);
         CanonicalAlloyPipeline.Prepared rightPrepared =

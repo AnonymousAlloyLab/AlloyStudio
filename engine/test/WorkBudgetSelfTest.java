@@ -1,6 +1,7 @@
 package live;
 
 import is.fivefivefive.CanDis.WorkBudget;
+import is.fivefivefive.CanDis.augmentation.rules.PredicateNormalizer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -33,6 +34,7 @@ public final class WorkBudgetSelfTest {
             primitives();
             watchdog();
             responseBoundary();
+            predicateRewriteBudget();
             for (String metric : List.of("canonical", "ast")) {
                 boundary(metric, "some x : A | x in x.r", List.of("no A", "some x : A | x in x.r", "some A"));
                 boundary(metric, "all x : A | some x.r", List.of("some A", "all y : A | some y.r"));
@@ -200,11 +202,31 @@ public final class WorkBudgetSelfTest {
         check(isWorkLimit(result, "canonical"), "symmetric quantifier closure is rejected before materialization");
     }
 
+    private static void predicateRewriteBudget() {
+        var module = WorkerSafety.parse(ENV + "pred target { all x,y:A | x->y in r }");
+        var target = module.getAllFunc().makeCopy().stream()
+                .filter(f -> f.label.equals("this/target")).findFirst().orElseThrow();
+        WorkBudget.begin(100);
+        try {
+            check(exhausts(() -> PredicateNormalizer.normalize(module, target)),
+                    "ranked rule matching must respect the request budget");
+        } finally {
+            WorkBudget.end();
+        }
+        check(PredicateNormalizer.normalize(module, target).isPresent(),
+                "a refused first request must leave the rule registry usable");
+    }
+
     private static void nativePermutationLimit() {
-        var pair = request("all x,y:A | x->y in r", List.of("all y,x:A | y->x in r"), "canonical");
+        // The completeness rewrite removes both binders unless diagonal tuples are exempt.
+        var pair = request("all x,y:A | x->y in r or x=y",
+                List.of("all y,x:A | y->x in r or y=x"), "canonical");
         String prior = System.getProperty("acgn.maxGroupElements");
         try {
             System.setProperty("acgn.maxGroupElements", "1");
+            var complete = request("all x,y:A | x->y in r", List.of("r = A->A"), "canonical");
+            check(LiveFeedback.evaluate(complete).getInt("distance") == 0,
+                    "eliminated binders need no permutation search");
             check(isWorkLimit(LiveFeedback.evaluate(pair), "canonical"),
                     "native permutation limit refuses the whole pool without a partial result");
         } finally {

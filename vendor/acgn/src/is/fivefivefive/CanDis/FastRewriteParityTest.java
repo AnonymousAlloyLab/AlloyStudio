@@ -116,7 +116,7 @@ public final class FastRewriteParityTest {
 
     private static void historicalNegativePairs() throws Exception {
         String[][] pairs = {
-            {"coursesNew/both/xT7fmCyXRAv38zbG7_inv4.als", "coursesNew/correct/2ahzaJ9AgN9ukD4kt_inv4.als"},
+            {"coursesNew/both/xT7fmCyXRAv38zbG7_inv4.als", "coursesNew/under/2ahzaJ9AgN9ukD4kt_inv4.als"},
             {"coursesOld/both/4eqsRijCmEQSkCdnn_inv5.als", "coursesOld/correct/5pcZ6C6yzCZ34zXZM_inv5.als"},
             {"coursesOld/both/4oGQ9xsb3Yt7nnNR6_inv4.als", "coursesOld/correct/3j9uZWDLpybLZAJLC_inv4.als"},
             {"coursesOld/both/BRxDwiXZRDSqWwaMH_inv5.als", "coursesOld/correct/5pcZ6C6yzCZ34zXZM_inv5.als"},

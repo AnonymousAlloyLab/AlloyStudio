@@ -18,7 +18,7 @@ public final class TemporalMultiplicityOwner {
     }
 
     static Owner presentationOwner(List<NormalForm> left, List<NormalForm> right) {
-        int index = sharedIndependentOwner(left, right);
+        int index = sharedIssuingPhase(left, right);
         if (index < 0) return null;
         var a = left.get(index);
         var b = right.get(index);
@@ -50,6 +50,63 @@ public final class TemporalMultiplicityOwner {
         return original == freeDiagonals ? new Owner(index, Presentation.TERNARY_MINIMUM) : null;
     }
 
+    /** Project one homogeneous dependent telescope at its issuing phase. Every
+     * descendant reads the same original variables through the retained phase tree. */
+    static int dependentOwner(List<NormalForm> left, List<NormalForm> right) {
+        int owner = importedIssuingPhase(left, right);
+        if (owner < 0) return -1;
+        var a = left.get(owner);
+        var b = right.get(owner);
+        boolean dependentA = guardedTelescope(a);
+        boolean dependentB = guardedTelescope(b);
+        if (!dependentA && !dependentB || !dependentA && !independentProduct(a)
+                || !dependentB && !independentProduct(b)) return -1;
+        var x = a.getMatrixQuantiVars();
+        var y = b.getMatrixQuantiVars();
+        if (x.get(0).getQuantifier() != y.get(0).getQuantifier() || !sameType(x.get(0), y.get(0))) return -1;
+        // An incompatible representation order would already change the first
+        // declaration block. Preserve previously coincident presentations.
+        if (!PaidDeclarationPresentation.distinctBaseOrders(a) && !PaidDeclarationPresentation.distinctBaseOrders(b)) return -1;
+        return owner;
+    }
+
+    private static boolean guardedTelescope(NormalForm phase) {
+        var qs = phase.getMatrixQuantiVars();
+        var first = qs.get(0);
+        if (first.getQuantifier() != QuantiVar.Quantifier.ALL && first.getQuantifier() != QuantiVar.Quantifier.SOME
+                || phase.hasIssuedGroupedDeclarations() || first.getDeclarationFrames().size() != 1) return false;
+        var prefix = java.util.Collections.newSetFromMap(new IdentityHashMap<QuantiVar, Boolean>());
+        boolean dependent = false;
+        for (var q : qs) {
+            if (q.getDeclarationFrames().size() != 1 || q.getDisjointnessClass() != 0 || !sameType(first, q)
+                    || !first.getExactAlloyType().sharesParserModuleAuthorityWith(q.getExactAlloyType())) return false;
+            var frame = q.getDeclarationFrames().get(0);
+            if (!frame.sharesParsedQuantifierWith(first.getDeclarationFrames().get(0)) || !prefix.containsAll(frame.dependencies())
+                    || !prefix.add(q) || phase.retainedDeclarationDomainEvidence(frame, true) == null) return false;
+            dependent |= !frame.dependencies().isEmpty();
+        }
+        return dependent;
+    }
+
+    /** One original co-scoped product supplies all retained reads in its descendant phases. */
+    static int independentOwner(List<NormalForm> left, List<NormalForm> right) {
+        int owner = importedIssuingPhase(left, right);
+        if (owner < 0) return -1;
+        var a = left.get(owner);
+        var b = right.get(owner);
+        if (!independentProduct(a) || !independentProduct(b)
+                || a.getMatrixQuantiVars().get(0).getQuantifier() != b.getMatrixQuantiVars().get(0).getQuantifier()
+                || !sameType(a.getMatrixQuantiVars().get(0), b.getMatrixQuantiVars().get(0))) return -1;
+        return owner;
+    }
+
+    private static boolean independentProduct(NormalForm phase) {
+        var variables = phase.getMatrixQuantiVars();
+        if (!independentCarrierRun(phase, variables, FastPaidDeclarationAlignment.MAX_DECLARATIONS)) return false;
+        var first = variables.get(0).getDeclarationFrames().get(0);
+        return variables.stream().allMatch(q -> q.getDeclarationFrames().get(0).sharesParsedQuantifierWith(first));
+    }
+
     private static int count(List<QuantiVar> variables, QuantiVar.Cardinality card) {
         return (int) variables.stream().filter(q -> q.getCardinality() == card).count();
     }
@@ -62,9 +119,20 @@ public final class TemporalMultiplicityOwner {
         return variables.stream().allMatch(q -> q.getCardinality() == variables.get(0).getCardinality());
     }
 
+    private static int importedIssuingPhase(List<NormalForm> left, List<NormalForm> right) {
+        int owner = sharedIssuingPhase(left, right, true);
+        // A leaf issuer has no import to pay. Retain its local selection, including
+        // the phase before that issuer, where its variables are out of scope.
+        return owner >= 0 && left.stream().anyMatch(phase -> !phase.getInheritedQuantiVars().isEmpty()) ? owner : -1;
+    }
+
     /** The two original phase trees must agree and have one corresponding declaration owner.
      * Callers additionally check the original domains before issuing a presentation. */
-    private static int sharedIndependentOwner(List<NormalForm> left, List<NormalForm> right) {
+    private static int sharedIssuingPhase(List<NormalForm> left, List<NormalForm> right) {
+        return sharedIssuingPhase(left, right, false);
+    }
+
+    private static int sharedIssuingPhase(List<NormalForm> left, List<NormalForm> right, boolean allowGaps) {
         if (left.size() < 2 || left.size() != right.size()) return -1;
         int owner = -1;
         for (int phase = 0; phase < left.size(); phase++) {
@@ -76,7 +144,7 @@ public final class TemporalMultiplicityOwner {
             var x = a.getMatrixQuantiVars();
             var y = b.getMatrixQuantiVars();
             if (x.isEmpty() && y.isEmpty()) continue;
-            if (owner >= 0 || x.isEmpty() || x.size() != y.size()) return -1;
+            if (owner >= 0 || x.isEmpty() || y.isEmpty() || !allowGaps && x.size() != y.size()) return -1;
             owner = phase;
         }
         return owner >= 0 && inheritsFromOwner(left, owner) && inheritsFromOwner(right, owner) ? owner : -1;
@@ -160,7 +228,11 @@ public final class TemporalMultiplicityOwner {
     }
 
     private static boolean independentCarrierRun(NormalForm phase, List<QuantiVar> variables) {
-        if (variables.size() < 2 || variables.size() > FastGroupedDeclarationOrbit.MAX_BINDINGS) return false;
+        return independentCarrierRun(phase, variables, FastGroupedDeclarationOrbit.MAX_BINDINGS);
+    }
+
+    private static boolean independentCarrierRun(NormalForm phase, List<QuantiVar> variables, int maxVariables) {
+        if (variables.size() < 2 || variables.size() > maxVariables) return false;
         var first = variables.get(0);
         if (first.getQuantifier() != QuantiVar.Quantifier.ALL && first.getQuantifier() != QuantiVar.Quantifier.SOME)
             return false;

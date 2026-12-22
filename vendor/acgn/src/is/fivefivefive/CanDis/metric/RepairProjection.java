@@ -1151,7 +1151,7 @@ public final class RepairProjection {
             List<Integer> dependencies) {
         return new Declaration(
                 variable.getQuantifier().name(),
-                normalizeType(variable.getTypeName()),
+                normalizeType(variable.getRepairTypeName()),
                 variable.getCardinality().name(),
                 variable.getDisjointnessClass(),
                 domain,

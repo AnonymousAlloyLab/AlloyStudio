@@ -1,5 +1,9 @@
 package is.fivefivefive.CanDis.core;
 
+import is.fivefivefive.CanDis.metric.ReplayValidationException;
+
+import is.fivefivefive.CanDis.metric.DeclarationReplay;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -25,11 +29,13 @@ import is.fivefivefive.CanDis.metric.FastTemporalReferences;
  * and unordered matching are metric semantics, not approximation heuristics.
  */
 public final class CanonicalDistance {
-    public static final String VERSION = "typed-fast-distance-v46-source-ordered-wide-binders";
+    public static final String VERSION = "typed-fast-distance-v54-predicate-rules";
     private static final ThreadLocal<MutableAllocationStats> ALLOCATION_TRACKER = new ThreadLocal<>();
     private static final ThreadLocal<DecisionCapture> DECISIONS = new ThreadLocal<>();
     private static final ThreadLocal<TemporalContext> TEMPORAL_CONTEXT = new ThreadLocal<>();
-    public enum MultiplicityOrder { LEGACY, LEXICAL, TEMPORAL_LEXICAL, SOURCE_ORDERED, SOURCE_GAPPED, GUARDED_CARRIERS, UNSUPPORTED_MIXED }
+    public enum MultiplicityOrder { LEGACY, LEXICAL, TEMPORAL_LEXICAL, TEMPORAL_GUARDED, SOURCE_ORDERED, SOURCE_GAPPED, COSCOPED, GUARDED_CARRIERS, UNSUPPORTED_MIXED, DEPENDENT_PAID_LEXICAL, DEPENDENT_PAID_NATIVE, GUARDED_SINGLETON_PRESENTATION;
+        boolean dependentPaid() { return this == DEPENDENT_PAID_LEXICAL || this == DEPENDENT_PAID_NATIVE || this == GUARDED_SINGLETON_PRESENTATION; }
+    }
     private record TemporalContext(Prepared left,Prepared right,OrderedTreeEditDistance.Alignment alignment,
             FastTemporalReferences.Payment payments, MultiplicityOrder multiplicityOrder, PaidDeclarationPresentation presentation) { }
 
@@ -43,11 +49,25 @@ public final class CanonicalDistance {
         var baseOrder = left.multiplicityOrderWith(right);
         // Transporting an owner between two temporal layouts requires their temporal
         // identity. With one flat endpoint only the independent base order is selected.
-        if (baseOrder == MultiplicityOrder.TEMPORAL_LEXICAL && alignment.cost() != 0
+        if ((baseOrder == MultiplicityOrder.TEMPORAL_LEXICAL || baseOrder == MultiplicityOrder.TEMPORAL_GUARDED) && alignment.cost() != 0
                 && left.normalForms.size() == right.normalForms.size())
             baseOrder = MultiplicityOrder.UNSUPPORTED_MIXED;
         var context = new TemporalContext(left, right, alignment, left.temporalReferences.select(right.temporalReferences, alignment),
                 baseOrder, null);
+        if (baseOrder == MultiplicityOrder.COSCOPED) {
+            var a = left.normalForms.get(0);
+            var b = right.normalForms.get(0);
+            var lockedLeft = fixedOuterNames(a);
+            var lockedRight = fixedOuterNames(b);
+            var selection = CoScopedDeclarationSelection.select(left.sourceForms.get(0), right.sourceForms.get(0), order -> {
+                var links = new LinkedHashMap<String, String>();
+                FixedParameterContext.link(a, b, links);
+                for (int i = 0; i < order.length; i++) if (order[i] >= 0)
+                    links.put(a.getMatrixQuantiVars().get(i).getName(), b.getMatrixQuantiVars().get(order[i]).getName());
+                return matrixDistance(a, b, links, lockedLeft, lockedRight, left.metadata, right.metadata);
+            });
+            return withTemporal(new TemporalContext(left, right, alignment, context.payments(), baseOrder, selection), work);
+        }
         var candidates = (left.hasNonSingletonDeclaration || right.hasNonSingletonDeclaration) && alignment.cost() == 0
                 ? PaidDeclarationPresentation.candidates(left.normalForms, right.normalForms) : List.<PaidDeclarationPresentation>of();
         if (!candidates.isEmpty()) {
@@ -69,6 +89,26 @@ public final class CanonicalDistance {
                     best = value;
                     context = trial;
                 }
+            }
+        }
+        if (context.presentation() == null && alignment.cost() == 0
+                && (baseOrder == MultiplicityOrder.LEGACY || baseOrder == MultiplicityOrder.UNSUPPORTED_MIXED)
+                && left.sourceForms.size() == 1 && right.sourceForms.size() == 1
+                && left.normalForms.size() == 1 && right.normalForms.size() == 1) {
+            var choice = withTemporal(context, () -> dependentPaidOrder(left, right));
+            if (choice != null) {
+                var lexical = new TemporalContext(left, right, alignment, context.payments(), MultiplicityOrder.DEPENDENT_PAID_LEXICAL, null);
+                // Retain the original program first. Otherwise avoid raising the
+                // matrix cost if a full paid path in the original order meets it.
+                boolean useNative = choice.policy() == DependentPaidPolicy.USE_NATIVE
+                        || choice.policy() == DependentPaidPolicy.ORIGINAL_WITHIN_PRIOR_COST
+                        && withTemporal(lexical, () -> dependentAlignment(left, right,
+                                left.normalForms.get(0), right.normalForms.get(0))).distance > choice.priorMatrixCost();
+                context = useNative
+                        ? new TemporalContext(left, right, alignment, context.payments(), MultiplicityOrder.DEPENDENT_PAID_NATIVE, null)
+                        : lexical;
+                if (!useNative && choice.policy() == DependentPaidPolicy.USE_LEXICAL)
+                    context = guardedCarrierPresentation(lexical, choice.priorMatrixCost());
             }
         }
         return withTemporal(context,work);
@@ -133,18 +173,280 @@ public final class CanonicalDistance {
         int temporalDistance=temporal.cost();
         if(capture!=null)capture.temporal=temporal;
         int quantificationDistance = quantificationDistance(left.normalForms, right.normalForms);
+        MatrixAlignment matrix = selectedMatrixAlignment(left, right, temporalDistance, quantificationDistance);
+        if (capture != null) capture.alignment = matrix;
+        return new DistanceBreakdown(temporalDistance, Math.addExact(quantificationDistance,
+                FixedParameterContext.gapCost(left.sourceForms, right.sourceForms)), matrix.distance);
+    }
+
+    private static MatrixAlignment selectedMatrixAlignment(Prepared left, Prepared right, int temporalDistance, int quantificationDistance) {
+        if (TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.TEMPORAL_GUARDED) {
+            int issuer = TemporalMultiplicityOwner.dependentOwner(left.sourceForms, right.sourceForms);
+            if (quantificationDistance > 0) return coScopedImportAlignment(left, right, issuer);
+            return temporalGuardedAlignment(left, right);
+        }
+        if (left.sourceForms.size() == 1 && right.sourceForms.size() == 1
+                && FixedParameterContext.selectsPath(left.sourceForms.get(0), right.sourceForms.get(0), TEMPORAL_CONTEXT.get().multiplicityOrder()))
+            return editedParameterMatrixAlignment(left, right);
+        if (FixedParameterContext.admitsParameterOnly(left.sourceForms, right.sourceForms))
+            return sourceOrderedMatrixAlignment(left.normalForms.get(0), right.normalForms.get(0), left.metadata, right.metadata);
+        if (temporalDistance == 0 && quantificationDistance > 0
+                && TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.TEMPORAL_LEXICAL) {
+            int owner = TemporalMultiplicityOwner.independentOwner(left.sourceForms, right.sourceForms);
+            if (owner >= 0)
+                return coScopedImportAlignment(left, right, owner);
+        }
         MatrixAlignment matrix = bestCoherentMatrixAlignment(left.normalForms, right.normalForms,
                 left.metadata, right.metadata);
+        if (TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.COSCOPED) return matrix;
         matrix = selectedPaidImportAlignment(left, right, matrix);
         if (temporalDistance == 0 && quantificationDistance == 0 && matrix.distance > 0)
             matrix = samePhasePrefixAlignment(left, right, matrix);
+        // At equal widths a single declaration charge has exactly one minimum
+        // path. Its paid diagonal cannot license an exchange in an unchanged run.
+        if (temporalDistance == 0 && quantificationDistance == 1 && matrix.declarationPath == null
+                && matrix.importDeclarations == null && matrix.mappings != null && matrix.mappings.size() == 1
+                && left.normalForms.size() == 1 && right.normalForms.size() == 1
+                && left.sourceForms.size() == 1 && right.sourceForms.size() == 1
+                && TEMPORAL_CONTEXT.get().presentation() == null) {
+            var a = left.normalForms.get(0);
+            var b = right.normalForms.get(0);
+            var links = matrix.mappings.get(0);
+            if (PaidDeclarationPresentation.hasUnfundedRigidExchange(
+                    canonicalQuantifierOrder(a.getMatrixQuantiVars()), canonicalQuantifierOrder(b.getMatrixQuantiVars()), links)
+                    && FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(a) && FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(b)
+                    && FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(left.sourceForms.get(0))
+                    && FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(right.sourceForms.get(0)))
+                return sourceOrderedMatrixAlignment(a, b, left.metadata, right.metadata);
+        }
         if (temporalDistance == 0 && quantificationDistance > 0 && matrix.declarationPath == null
                 && matrix.importDeclarations == null && left.normalForms.size() == 1 && right.normalForms.size() == 1)
             completeCoalescedDeclarations(left, right, quantificationDistance, matrix);
-        if (capture != null) capture.alignment = matrix;
-        int matrixDistance = matrix.distance;
-        return new DistanceBreakdown(
-                temporalDistance, quantificationDistance, matrixDistance);
+        return matrix;
+    }
+
+    /** A single issuing phase fixes every paid update and excludes every gap in
+     * its descendants. Kept binders with equal carrier tuples may exchange;
+     * their original range guards remain charged in the issuing matrix. */
+    private static MatrixAlignment coScopedImportAlignment(Prepared left, Prepared right, int owner) {
+        var capture = DECISIONS.get();
+        var declarations = selectedImportDeclarations(left, right, MatrixAlignment.empty(), capture);
+        var declaration = declarations.get(owner);
+        var source = declaration.source();
+        var target = declaration.target();
+        var sourceNames = new HashSet<String>();
+        for (var q : source) sourceNames.add(q.getName());
+        var targetNames = new HashSet<String>();
+        for (var q : target) targetNames.add(q.getName());
+        var best = new MatrixAlignment[1];
+        long[] visits = {0};
+        boolean[] bestLinked = {false};
+        FastPaidDeclarationAlignment.enumerateSelected(source, target, quantificationDp(source, target),
+                CanonicalDistance::quantifierUpdateCost, (paid, path) -> {
+            var freeA = new ArrayList<QuantiVar>();
+            var freeB = new ArrayList<QuantiVar>();
+            for (var move : path) if (move.left() >= 0 && move.right() >= 0) {
+                var a = source.get(move.left());
+                var b = target.get(move.right());
+                if (!paid.containsKey(a.getName())) { freeA.add(a); freeB.add(b); }
+            }
+            declarations.set(owner, new ImportDeclarations(source, target, path));
+            freeA.sort(java.util.Comparator.comparingInt(left.normalForms.get(owner).getMatrixQuantiVars()::indexOf));
+            freeB.sort(java.util.Comparator.comparingInt(right.normalForms.get(owner).getMatrixQuantiVars()::indexOf));
+            var pathBest = new MatrixAlignment[1];
+            coScopedImportMaps(freeA, freeB, 0, new LinkedHashMap<>(paid), visits, links -> {
+                var mappings = new ArrayList<Map<String, String>>();
+                int cost = matrixDistanceWithFixedMapping(left.normalForms, right.normalForms, links,
+                        sourceNames, targetNames, left.metadata, right.metadata, mappings);
+                if (pathBest[0] != null && pathBest[0].distance <= cost) return;
+                var result = new MatrixAlignment(cost, links, sourceNames, targetNames);
+                result.mappings = List.copyOf(mappings);
+                result.paidCorrespondence = paid;
+                result.importDeclarations = List.copyOf(declarations);
+                if (capture != null) result.phases = capture.phases;
+                pathBest[0] = result;
+            });
+            var candidate = pathBest[0];
+            boolean linked = true;
+            for (var move : path) if (move.left() >= 0 && move.right() >= 0) {
+                var a = source.get(move.left());
+                var b = target.get(move.right());
+                linked &= b.getName().equals(candidate.mapping.get(a.getName()));
+            }
+            // A tied path whose free alpha map realizes every diagonal is replayable
+            // as that complete path. Prefer unchanged survivors, then original slots.
+            if (best[0] == null || candidate.distance < best[0].distance
+                    || candidate.distance == best[0].distance && linked
+                            && (!bestLinked[0] || paid.isEmpty() && !best[0].paidCorrespondence.isEmpty()
+                                || paid.equals(best[0].paidCorrespondence) && prefersOriginalImportMap(
+                                        candidate.mapping, best[0].mapping, left.normalForms.get(owner), right.normalForms.get(owner)))) {
+                best[0] = candidate;
+                bestLinked[0] = linked;
+            }
+        }, true);
+        return best[0];
+    }
+
+    private static boolean prefersOriginalImportMap(Map<String, String> candidate, Map<String, String> previous,
+            NormalForm source, NormalForm target) {
+        var indices = new HashMap<String, Integer>();
+        for (var q : target.getMatrixQuantiVars()) indices.put(q.getName(), indices.size());
+        for (var q : source.getMatrixQuantiVars()) {
+            int a = indices.getOrDefault(candidate.get(q.getName()), Integer.MAX_VALUE);
+            int b = indices.getOrDefault(previous.get(q.getName()), Integer.MAX_VALUE);
+            if (a != b) return a < b;
+        }
+        return false;
+    }
+
+    private static void coScopedImportMaps(List<QuantiVar> source, List<QuantiVar> target, int index,
+            Map<String, String> links, long[] visits, java.util.function.Consumer<Map<String, String>> accept) {
+        if (++visits[0] > FastPaidDeclarationAlignment.MAX_VISITS)
+            throw new is.fivefivefive.CanDis.metric.TraceResources.Exhausted("TEMPORAL_IMPORT_ALIGNMENT_BUDGET");
+        if (index == source.size()) { accept.accept(links); return; }
+        var a = source.get(index);
+        for (var b : target) {
+            if (links.containsValue(b.getName()) || quantifierUpdateCost(a, b) != 0) continue;
+            links.put(a.getName(), b.getName());
+            coScopedImportMaps(source, target, index + 1, links, visits, accept);
+            links.remove(a.getName());
+        }
+    }
+
+    private static MatrixAlignment temporalGuardedAlignment(Prepared left, Prepared right) {
+        var capture = DECISIONS.get();
+        var declarations = selectedImportDeclarations(left, right, MatrixAlignment.empty(), capture);
+        var links = new HashMap<String, String>();
+        var paid = new HashMap<String, String>();
+        var sourceNames = new HashSet<String>();
+        var targetNames = new HashSet<String>();
+        for (var phase : declarations) {
+            for (var q : phase.source()) sourceNames.add(q.getName());
+            for (var q : phase.target()) targetNames.add(q.getName());
+            for (var move : phase.moves()) {
+                if (move.left() < 0 || move.right() < 0) continue;
+                var a = phase.source().get(move.left());
+                var b = phase.target().get(move.right());
+                links.put(a.getName(), b.getName());
+                if (quantifierUpdateCost(a, b) > 0) paid.put(a.getName(), b.getName());
+            }
+        }
+        // Both the guards in the issuer and the inherited reads in every child
+        // must price the same paid links. Gapped slots stay unavailable in all phases.
+        var mappings = new ArrayList<Map<String, String>>();
+        int cost = matrixDistanceWithFixedMapping(left.normalForms, right.normalForms, links, sourceNames,
+                targetNames, left.metadata, right.metadata, mappings);
+        var result = new MatrixAlignment(cost, links, sourceNames, targetNames);
+        result.mappings = List.copyOf(mappings);
+        result.paidCorrespondence = Map.copyOf(paid);
+        result.importDeclarations = List.copyOf(declarations);
+        if (capture != null) result.phases = capture.phases;
+        return result;
+    }
+
+    private enum DependentPaidPolicy { USE_NATIVE, ORIGINAL_WITHIN_PRIOR_COST, USE_LEXICAL }
+    private record DependentPaidChoice(DependentPaidPolicy policy, int priorMatrixCost) { }
+
+    private static TemporalContext guardedCarrierPresentation(TemporalContext lexical, int priorCost) {
+        var left = lexical.left();
+        var right = lexical.right();
+        var a = left.normalForms.get(0);
+        var b = right.normalForms.get(0);
+        if (!FastPaidDeclarationAlignment.hasMixedRun(a) || !FastPaidDeclarationAlignment.hasMixedRun(b)) return lexical;
+        var rootA = GuardedCarrierPermutation.root(a);
+        var rootB = GuardedCarrierPermutation.root(b);
+        if (rootA == null || rootB == null) return lexical;
+        try {
+            var old = withTemporal(lexical, () -> dependentAlignment(left, right, a, b));
+            if (old.distance <= priorCost || rootB.getName().equals(old.mapping.get(rootA.getName()))) return lexical;
+            var changed = new TemporalContext(left, right, lexical.alignment(), lexical.payments(), MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION, null);
+            var trial = withTemporal(changed, () -> dependentAlignment(left, right, a, b));
+            if (trial.distance >= old.distance || trial.distance > priorCost
+                    || !rootB.getName().equals(trial.mapping.get(rootA.getName()))) return lexical;
+            var before = new EGraphDistanceContext(old.mapping, left.metadata, right.metadata, true);
+            var after = new EGraphDistanceContext(trial.mapping, left.metadata, right.metadata, true);
+            var source = a.getMatrixEGraph();
+            var target = b.getMatrixEGraph();
+            if (before.distance(source, target) != old.distance || after.distance(source, target) != trial.distance)
+                throw new IllegalStateException("Projected carrier selection changed its native matrix cost");
+            return GuardedCarrierPermutation.preservedBodySteps(a, b, before.decision(source, target), after.decision(source, target)) > 0
+                    ? changed : lexical;
+        } catch (TraceResources.Exhausted limit) {
+            return lexical;
+        }
+    }
+
+    private static DependentPaidChoice dependentPaidOrder(Prepared left, Prepared right) {
+        var a = left.normalForms.get(0);
+        var b = right.normalForms.get(0);
+        var xs = a.getMatrixQuantiVars();
+        var ys = b.getMatrixQuantiVars();
+        if (xs.size() < 2 || xs.size() != ys.size() || SourceDependencyScope.exceedsOrbitBudget(xs.size())
+                || xs.stream().noneMatch(q -> q.getDeclarationFrames().stream().anyMatch(f -> !f.dependencies().isEmpty()))
+                || ys.stream().noneMatch(q -> q.getDeclarationFrames().stream().anyMatch(f -> !f.dependencies().isEmpty()))) return null;
+        // Even if all free same-multiplicity slots could pair, each excess slot
+        // would still need a gap. Below this bound a minimum must include a paid
+        // diagonal, including when some slots have no remaining matrix reads.
+        int[] counts = new int[QuantiVar.Cardinality.values().length];
+        for (var q : xs) counts[q.getCardinality().ordinal()]++;
+        for (var q : ys) counts[q.getCardinality().ordinal()]--;
+        int gapCost = java.util.Arrays.stream(counts).map(Math::abs).sum();
+        if (gapCost == 0) return null;
+        var x = canonicalQuantifierOrder(xs);
+        var y = canonicalQuantifierOrder(ys);
+        var dp = quantificationDp(x, y);
+        int minimum = dp[x.size()][y.size()];
+        if (minimum >= gapCost
+                || minimum != originalDeclarationMinimum(canonicalQuantifierOrder(xs, MultiplicityOrder.LEXICAL),
+                                                        canonicalQuantifierOrder(ys, MultiplicityOrder.LEXICAL))
+                || !SourceDependencyScope.admitsPaidPath(left.sourceForms.get(0), right.sourceForms.get(0))
+                || !SourceDependencyScope.admitsPaidPath(a, b)) return null;
+        var prior = selectedMatrixAlignment(left, right, 0, minimum);
+        // The singleton side can already have a checked exchange of dependent
+        // siblings. Honor it on strict improvement, retaining the old witness on ties.
+        if (minimum == xs.size()
+                && !FastPaidDeclarationAlignment.hasMixedRun(a) && !FastPaidDeclarationAlignment.hasMixedRun(b)) {
+            var exchanged = dependentAlignment(left, right, a, b);
+            if (exchanged.distance < prior.distance
+                    && SourceDependencyScope.preservesOriginalDomains(left.sourceForms.get(0), exchanged.sourceOrder)
+                    && SourceDependencyScope.preservesOriginalDomains(right.sourceForms.get(0), exchanged.targetOrder))
+                return new DependentPaidChoice(DependentPaidPolicy.USE_NATIVE, prior.distance);
+        }
+        if (prior.declarationPath != null || prior.importDeclarations != null || prior.mappings == null) return null;
+        var map = prior.mappings.get(0);
+        var links = new HashMap<String, String>();
+        for (var move : is.fivefivefive.CanDis.metric.DeclarationReplay.selectedMoves(dp,
+                (i, j) -> quantifierUpdateCost(x.get(i), y.get(j)))) {
+            if (move.left() >= 0 && move.right() >= 0) links.put(x.get(move.left()).getName(), y.get(move.right()).getName());
+        }
+        // A missing paid link can already be replayable if completing the old
+        // native path changes no charge. Preserve that choice and its actions.
+        var original = new EGraphDistanceContext(map, left.metadata, right.metadata, true);
+        var source = a.getMatrixEGraph();
+        var target = b.getMatrixEGraph();
+        try {
+            if (original.distance(source, target) != prior.distance)
+                throw new IllegalStateException("Dependent matrix cost differs under its selected map");
+            var selected = original.decision(source, target);
+            if (links.entrySet().containsAll(map.entrySet())
+                    && unchangedSelectedCharges(selected, map, links, left, right)) return null;
+            // A conflicting free map may still represent exactly the same matrix
+            // decisions under a real, paid path in the original tuple order.
+            if (!x.equals(canonicalQuantifierOrder(xs, MultiplicityOrder.LEXICAL))
+                    || !y.equals(canonicalQuantifierOrder(ys, MultiplicityOrder.LEXICAL))) {
+                var nativeOrder = dependentAlignment(left, right, a, b);
+                if (nativeOrder.distance == prior.distance) {
+                    var linked = new EGraphDistanceContext(nativeOrder.mapping, left.metadata, right.metadata, true);
+                    if (linked.distance(source, target) == prior.distance && selected.equals(linked.decision(source, target)))
+                        return new DependentPaidChoice(DependentPaidPolicy.USE_NATIVE, prior.distance);
+                }
+                if (nativeOrder.distance <= prior.distance)
+                    return new DependentPaidChoice(DependentPaidPolicy.ORIGINAL_WITHIN_PRIOR_COST, prior.distance);
+            }
+            return new DependentPaidChoice(DependentPaidPolicy.USE_LEXICAL, prior.distance);
+        } catch (TraceResources.Exhausted budget) {
+            return null;
+        }
     }
 
     /** Native matrix-only backtrace. Never a replacement for a complete public edit plan. */
@@ -192,7 +494,8 @@ public final class CanonicalDistance {
         }
         if (coherent.paidCorrespondence != null) result.put("selectedPaidDeclarationCorrespondence",
                 new org.json.JSONObject(new java.util.TreeMap<>(coherent.paidCorrespondence)));
-        if (coherent.sourceOrder != null) result.put("selectedGroupedDeclarationPermutation",
+        if (coherent.sourceOrder != null) result.put(TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION
+                ? "selectedGuardedCarrierPermutation" : "selectedGroupedDeclarationPermutation",
                 new org.json.JSONObject().put("source",new org.json.JSONArray(coherent.sourceOrder))
                         .put("target",new org.json.JSONArray(coherent.targetOrder)));
         PaidDeclarationPresentation.bind(result, TEMPORAL_CONTEXT.get().presentation());
@@ -345,6 +648,40 @@ public final class CanonicalDistance {
                 || temporalContext.multiplicityOrder() == MultiplicityOrder.SOURCE_ORDERED
                 && SourceDependencyScope.admitsChangedRanges(left.sourceForms.get(0), right.sourceForms.get(0));
         if (guarded) out.put("guardedCarrierDomains", GuardedDomainCarriers.certificate(left.sourceForms.get(0), right.sourceForms.get(0)));
+        var coScopedDomains = temporalContext.multiplicityOrder() == MultiplicityOrder.COSCOPED
+                ? CoScopedDeclarationSelection.domains(left.sourceForms.get(0), right.sourceForms.get(0)) : null;
+        if (coScopedDomains != null) out.put("coScopedDeclarationDomains", coScopedDomains);
+        int parameterCost = FixedParameterContext.gapCost(left.sourceForms, right.sourceForms);
+        boolean fixedParameters = selected.parameterPath != null || parameterCost > 0 || coScopedDomains != null && !left.sourceForms.get(0).getParams().isEmpty()
+                || FixedParameterContext.admitsParameterOnly(left.sourceForms, right.sourceForms);
+        var parameterA = fixedParameters ? FixedParameterContext.atoms(left.sourceForms.get(0)) : List.<DeclarationReplay.Atom>of();
+        var parameterB = fixedParameters ? FixedParameterContext.atoms(right.sourceForms.get(0)) : List.<DeclarationReplay.Atom>of();
+        if (fixedParameters) {
+            var path = selected.parameterPath != null ? selected.parameterPath : java.util.stream.IntStream.range(0, Math.max(parameterA.size(), parameterB.size()))
+                    .mapToObj(i -> new DeclarationReplay.Move(i < parameterA.size() ? i : -1, i < parameterB.size() ? i : -1)).toList();
+            out.put("nativeParameterProgram", DeclarationReplay.captureSelected(parameterA, parameterB, path, parameterCost));
+        }
+        var expectedParameters = fixedParameters ? new org.json.JSONObject(out.getJSONObject("nativeParameterProgram").toString()) : null;
+        int temporalOwner = temporalContext.multiplicityOrder() == MultiplicityOrder.TEMPORAL_GUARDED
+                ? TemporalMultiplicityOwner.dependentOwner(left.sourceForms, right.sourceForms)
+                : temporalContext.multiplicityOrder() == MultiplicityOrder.TEMPORAL_LEXICAL
+                        ? TemporalMultiplicityOwner.independentOwner(left.sourceForms, right.sourceForms) : -1;
+        var temporalDomains = temporalOwner < 0 ? null
+                : CoScopedDeclarationSelection.domains(left.sourceForms.get(temporalOwner), right.sourceForms.get(temporalOwner)).put("phaseIndex", temporalOwner);
+        if (temporalDomains != null) out.put("temporalCoScopedDomains", temporalDomains);
+        var dependentPaid = temporalContext.multiplicityOrder().dependentPaid();
+        if (dependentPaid) out.put("dependentPaidDeclarationOrder", dependentPaidOrderEvidence(left, right, temporalContext.multiplicityOrder()));
+        var projectedCarriers = temporalContext.multiplicityOrder() == MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION;
+        var carrierOrder = projectedCarriers ? out.getJSONObject("selectedGuardedCarrierPermutation") : null;
+        if (projectedCarriers) {
+            var operations = out.getJSONArray("phases").getJSONObject(0).getJSONObject("program").getJSONArray("operations");
+            var sa = left.normalForms.get(0);
+            var sb = right.normalForms.get(0);
+            carrierOrder.put("sourceGuards", GuardedCarrierPermutation.guardActions(left.sourceForms.get(0), sa,
+                    canonicalQuantifierOrder(sa.getMatrixQuantiVars()), selected.sourceOrder, operations, "source"));
+            carrierOrder.put("targetGuards", GuardedCarrierPermutation.guardActions(right.sourceForms.get(0), sb,
+                    canonicalQuantifierOrder(sb.getMatrixQuantiVars()), selected.targetOrder, operations, "target"));
+        }
         var slotRoutes = new org.json.JSONArray();
         for (var route : selected.paidSlotRoutes) {
             if (!route.valid() || !route.bindProgram(out)) throw new IllegalStateException("PAID_SLOT_GUARD_PROGRAM_UNBOUND");
@@ -373,7 +710,25 @@ public final class CanonicalDistance {
         return is.fivefivefive.CanDis.metric.NativeRepairTrace.checkedFast(out,program->withTemporal(temporalContext,()->{
             GuardedDomainCarriers.verify(program, guarded ? GuardedDomainCarriers.certificate(left.sourceForms.get(0), right.sourceForms.get(0)) : null);
             PaidDeclarationPresentation.verify(program, temporalContext.presentation());
-            if (guarded || temporalContext.presentation() != null || temporalContext.multiplicityOrder() == MultiplicityOrder.TEMPORAL_LEXICAL)
+            CoScopedDeclarationSelection.verify(program, coScopedDomains);
+            if (fixedParameters != program.has("nativeParameterProgram") || fixedParameters
+                    && (!expectedParameters.similar(program.getJSONObject("nativeParameterProgram"))
+                    || DeclarationReplay.execute(parameterA, parameterB, program.getJSONObject("nativeParameterProgram")) != parameterCost))
+                throw new ReplayValidationException("Changed fixed positional parameter program");
+            if (projectedCarriers != program.has("selectedGuardedCarrierPermutation") || projectedCarriers
+                    && !carrierOrder.similar(program.optJSONObject("selectedGuardedCarrierPermutation")))
+                throw new IllegalArgumentException("Changed guarded carrier permutation or issued guard transport");
+            if (program.has("dependentPaidDeclarationOrder") != dependentPaid
+                    || dependentPaid && !dependentPaidOrderEvidence(left, right, temporalContext.multiplicityOrder()).similar(program.optJSONObject("dependentPaidDeclarationOrder")))
+                throw new IllegalArgumentException("Changed dependent paid declaration order or original domains");
+            if (program.has("temporalCoScopedDomains") != (temporalDomains != null)
+                    || temporalDomains != null && !temporalDomains.similar(program.optJSONObject("temporalCoScopedDomains")))
+                throw new IllegalArgumentException("Changed temporal co-scope declaration domains");
+            if (temporalDomains != null && (program.has("selectedPaidDeclarationCorrespondence") != (selected.paidCorrespondence != null)
+                    || selected.paidCorrespondence != null && !new org.json.JSONObject(selected.paidCorrespondence)
+                            .similar(program.optJSONObject("selectedPaidDeclarationCorrespondence"))))
+                throw new IllegalArgumentException("Changed temporal declaration payment links");
+            if (guarded || dependentPaid || temporalDomains != null || temporalContext.presentation() != null || temporalContext.multiplicityOrder() == MultiplicityOrder.TEMPORAL_LEXICAL)
                 PaidDeclarationPresentation.verifyContexts(program, traceBindingContexts(left), traceBindingContexts(right));
             for (var route : selected.paidSlotRoutes)
                 if (!route.valid()) throw new IllegalArgumentException("PAID_SLOT_AUTHORITY_CHANGED");
@@ -407,7 +762,7 @@ public final class CanonicalDistance {
                     n->n.label,n->n.children,program.getJSONObject("nativeTemporalProgram"));
             temporalContext.payments().requireReceipt(program.getJSONObject("nativeTemporalProgram"),
                     program.getJSONObject("selectedTemporalReferencePayments"));
-            int quantifiers=0,matrix=0;
+            int quantifiers=parameterCost,matrix=0;
             if(program.getJSONArray("nativeDeclarationPrograms").length()!=count||program.getJSONArray("phases").length()!=count)
                 throw new IllegalArgumentException("Native trace phase coverage");
             for(int phase=0;phase<count;phase++) {
@@ -494,6 +849,15 @@ public final class CanonicalDistance {
         return canonicalQuantifierOrder(source,order).stream().map(indices::get).toList();
     }
 
+    private static org.json.JSONObject dependentPaidOrderEvidence(Prepared left, Prepared right, MultiplicityOrder order) {
+        var source = left.sourceForms.get(0);
+        var target = right.sourceForms.get(0);
+        return new org.json.JSONObject().put("sourceOriginalOrdinals", diagnosticDeclarationOrder(source, order))
+                .put("targetOriginalOrdinals", diagnosticDeclarationOrder(target, order))
+                .put("sourceDomains", GuardedDomainCarriers.slots(source, true))
+                .put("targetDomains", GuardedDomainCarriers.slots(target, true));
+    }
+
     private static org.json.JSONObject declarationReplay(Prepared left, Prepared right,org.json.JSONObject matrix,
             DecisionCapture decisions) {
         int expected = matrix.getInt("quantifierDistance");
@@ -506,6 +870,13 @@ public final class CanonicalDistance {
         org.json.JSONArray components = new org.json.JSONArray();
         boolean completeAbsent=closedPrefix(left) && closedPrefix(right);
         int cost = 0;
+        if (matrix.has("nativeParameterProgram")) {
+            var parameters = matrix.getJSONObject("nativeParameterProgram");
+            cost = DeclarationReplay.verify(FixedParameterContext.atoms(left.sourceForms.get(0)),
+                    FixedParameterContext.atoms(right.sourceForms.get(0)), parameters);
+            if (cost > 0) components.put(new org.json.JSONObject().put("phase", -1).put("component", "parameters")
+                    .put("receipt", new org.json.JSONObject(parameters.toString())));
+        }
         for (int phase = 0; phase < Math.max(left.normalForms.size(),right.normalForms.size()); phase++) {
             List<QuantiVar> aSource = phase < left.normalForms.size()
                     ? left.normalForms.get(phase).getMatrixQuantiVars() : List.of();
@@ -528,19 +899,28 @@ public final class CanonicalDistance {
                     ? matrixVariableNames(right.normalForms.get(phase).getMatrixEGraph()) : Set.of();
             int[][] dp=decisions.declarations.get(phase);
             org.json.JSONObject receipt, connecting=null;
-            var grouped=matrix.optJSONObject("selectedGroupedDeclarationPermutation");
+            boolean projected = TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION;
+            var grouped=matrix.optJSONObject(projected ? "selectedGuardedCarrierPermutation" : "selectedGroupedDeclarationPermutation");
             if(grouped!=null) {
                 if(phase!=0 || left.normalForms.size()!=1 || right.normalForms.size()!=1)
                     throw new IllegalStateException("GROUPED_ORBIT_PHASE_BOUNDARY");
                 int[] p=new int[grouped.getJSONArray("source").length()],q=new int[grouped.getJSONArray("target").length()];
                 for(int i=0;i<p.length;i++)p[i]=grouped.getJSONArray("source").getInt(i);
                 for(int i=0;i<q.length;i++)q[i]=grouped.getJSONArray("target").getInt(i);
-                FastGroupedDeclarationOrbit.requireOrder(left.sourceForms.get(phase),left.normalForms.get(phase),a,p);
-                FastGroupedDeclarationOrbit.requireOrder(right.sourceForms.get(phase),right.normalForms.get(phase),b,q);
+                if (decisions.alignment.parameterPath != null) {
+                    if (FastGroupedDeclarationOrbit.fixedParameterPrefixOrders(left.sourceForms.get(phase), left.normalForms.get(phase), a)
+                            .stream().noneMatch(order -> java.util.Arrays.equals(order, p))
+                            || FastGroupedDeclarationOrbit.fixedParameterPrefixOrders(right.sourceForms.get(phase), right.normalForms.get(phase), b)
+                            .stream().noneMatch(order -> java.util.Arrays.equals(order, q)))
+                        throw new IllegalStateException("Unadmitted fixed-parameter prefix permutation");
+                } else {
+                    FastGroupedDeclarationOrbit.requireOrder(left.sourceForms.get(phase),left.normalForms.get(phase),a,p,projected);
+                    FastGroupedDeclarationOrbit.requireOrder(right.sourceForms.get(phase),right.normalForms.get(phase),b,q,projected);
+                }
                 a=is.fivefivefive.CanDis.metric.DeclarationMatrixLink.permute(a,p);
                 b=is.fivefivefive.CanDis.metric.DeclarationMatrixLink.permute(b,q);
                 connecting=new org.json.JSONObject().put("source",new org.json.JSONArray(p)).put("target",new org.json.JSONArray(q))
-                        .put("admission","ORIGINAL_SOURCE_CERTIFIED_PREFIX_TRANSPOSITION").put("cost",0);
+                        .put("admission", projected ? "SOURCE_VERIFIED_GUARDED_CARRIER_TRANSPOSITION" : "ORIGINAL_SOURCE_CERTIFIED_PREFIX_TRANSPOSITION").put("cost",0);
             }
             try {
                 receipt=captureDeclarations(aSource,bSource,a,b,phase,dp,selected,usedA,usedB,paid,linked,completeAbsent);
@@ -561,12 +941,21 @@ public final class CanonicalDistance {
                 } catch(is.fivefivefive.CanDis.metric.DeclarationReplay.NoMatchingPath stillMissing) {
                     var completed=retainedPaidCompletion(left,right,a,b,selected,matrix,phase,linked,dp);
                     if(completed==null) completed=prefixPresentation(left,right,a,b,selected,usedA,usedB,
-                            paid,linked,completeAbsent,phase,dp[a.size()][b.size()]);
+                            paid,linked,completeAbsent,phase,dp[a.size()][b.size()],false);
                     if(completed==null) throw stillMissing;
                     receipt=completed.getJSONObject("receipt"); connecting=completed.getJSONObject("connectingPermutation");
                 }
                 } catch(is.fivefivefive.CanDis.metric.DeclarationReplay.NoMatchingPath exhausted) {
                     receipt=selectedProgramCompletion(left,right,a,b,phase,originalMatrixMapping,selected,matrix,decisions);
+                    if (receipt == null && grouped == null && expected == 0
+                            && left.normalForms.size() == 1 && right.normalForms.size() == 1) {
+                        var presented = prefixPresentation(left,right,a,b,selected,usedA,usedB,
+                                paid,linked,completeAbsent,phase,0,true);
+                        if (presented != null) {
+                            receipt = presented.getJSONObject("receipt");
+                            connecting = presented.getJSONObject("connectingPermutation");
+                        }
+                    }
                     if(receipt==null) throw exhausted;
                 }
             }
@@ -812,16 +1201,14 @@ public final class CanonicalDistance {
 
     private static org.json.JSONObject prefixPresentation(Prepared left,Prepared right,List<QuantiVar> a,
             List<QuantiVar> b,Map<String,String> selected,Set<String> usedA,Set<String> usedB,
-            Map<String,String> paid,boolean linked,boolean completeAbsent,int phase,int expected) {
+            Map<String,String> paid,boolean linked,boolean completeAbsent,int phase,int expected,boolean unchanged) {
         if(phase>=left.normalForms.size() || phase>=right.normalForms.size()) return null;
         var ab=presentationBindings(left,phase,a); var bb=presentationBindings(right,phase,b);
         var ai=a.stream().map(QuantiVar::getName).toList(); var bi=b.stream().map(QuantiVar::getName).toList();
-        int[] ap=is.fivefivefive.CanDis.metric.DeclarationPresentation.order(ab,ai,bi,selected);
-        int[] bp=is.fivefivefive.CanDis.metric.DeclarationPresentation.order(bb,bi,ai,
-                is.fivefivefive.CanDis.metric.DeclarationPresentation.inverse(selected));
-        for(boolean sourceSide:new boolean[]{true,false}) {
-            int[] p=sourceSide?ap:java.util.stream.IntStream.range(0,a.size()).toArray();
-            int[] q=sourceSide?java.util.stream.IntStream.range(0,b.size()).toArray():bp;
+        for (var candidate : is.fivefivefive.CanDis.metric.DeclarationPresentation.candidates(
+                ab,ai,bb,bi,selected,unchanged,completeAbsent && expected == 0)) {
+            var orders = candidate.get();
+            int[] p=orders.source(), q=orders.target();
             var x=is.fivefivefive.CanDis.metric.DeclarationMatrixLink.permute(a,p);
             var y=is.fivefivefive.CanDis.metric.DeclarationMatrixLink.permute(b,q);
             var as=left.normalForms.get(phase).getMatrixQuantiVars(); var bs=right.normalForms.get(phase).getMatrixQuantiVars();
@@ -832,8 +1219,8 @@ public final class CanonicalDistance {
                 var receipt=captureDeclarations(as,bs,x,y,phase,dp,selected,usedA,usedB,paid,linked,completeAbsent);
                 return new org.json.JSONObject().put("receipt",receipt).put("connectingPermutation",new org.json.JSONObject()
                         .put("source",new org.json.JSONArray(p)).put("target",new org.json.JSONArray(q))
-                        .put("sourcePresentation",is.fivefivefive.CanDis.metric.DeclarationPresentation.evidence(ab,ai,p))
-                        .put("targetPresentation",is.fivefivefive.CanDis.metric.DeclarationPresentation.evidence(bb,bi,q))
+                        .put("sourcePresentation",is.fivefivefive.CanDis.metric.DeclarationPresentation.evidence(ab,ai,p,unchanged))
+                        .put("targetPresentation",is.fivefivefive.CanDis.metric.DeclarationPresentation.evidence(bb,bi,q,unchanged))
                         .put("admission","INDEPENDENT_TYPED_PREFIX_PRESENTATION").put("cost",0));
             } catch(is.fivefivefive.CanDis.metric.DeclarationReplay.NoMatchingPath missing) {
                 // Try the opposite endpoint's admitted presentation, not a weaker link.
@@ -1044,9 +1431,16 @@ public final class CanonicalDistance {
                 if (sourceForms.size() == 1 && normalForms.size() == 1 && other.sourceForms.size() == 1 && other.normalForms.size() == 1
                         && SourceDependencyScope.admits(sourceForms.get(0), other.sourceForms.get(0))
                         && SourceDependencyScope.admits(normalForms.get(0), other.normalForms.get(0))) return MultiplicityOrder.SOURCE_ORDERED;
+                if (sourceForms.size() == 1 && normalForms.size() == 1 && other.sourceForms.size() == 1 && other.normalForms.size() == 1
+                        && SourceDependencyScope.admitsIndependentRenaming(sourceForms.get(0), other.sourceForms.get(0))
+                        && SourceDependencyScope.admitsIndependentRenaming(normalForms.get(0), other.normalForms.get(0)))
+                    return MultiplicityOrder.COSCOPED;
                 return MultiplicityOrder.LEGACY;
             }
             if (supportsMultiplicityOrder() && other.supportsMultiplicityOrder()) return MultiplicityOrder.LEXICAL;
+            int independentOwner = TemporalMultiplicityOwner.independentOwner(sourceForms, other.sourceForms);
+            if (independentOwner >= 0 && independentOwner == TemporalMultiplicityOwner.independentOwner(normalForms, other.normalForms))
+                return MultiplicityOrder.TEMPORAL_LEXICAL;
             var owner = TemporalMultiplicityOwner.presentationOwner(normalForms, other.normalForms);
             if (owner != null && owner.presentation() != TemporalMultiplicityOwner.Presentation.TERNARY_MINIMUM
                     && owner.equals(TemporalMultiplicityOwner.presentationOwner(sourceForms, other.sourceForms)))
@@ -1054,6 +1448,9 @@ public final class CanonicalDistance {
             if (TemporalMultiplicityOwner.flatTemporalOrder(normalForms, other.normalForms)
                     && TemporalMultiplicityOwner.flatTemporalOrder(sourceForms, other.sourceForms))
                 return MultiplicityOrder.TEMPORAL_LEXICAL;
+            int issuingPhase = TemporalMultiplicityOwner.dependentOwner(normalForms, other.normalForms);
+            if (issuingPhase >= 0 && issuingPhase == TemporalMultiplicityOwner.dependentOwner(sourceForms, other.sourceForms))
+                return MultiplicityOrder.TEMPORAL_GUARDED;
             if (normalForms.size() == 1 && other.normalForms.size() == 1
                     && sourceForms.size() == 1 && other.sourceForms.size() == 1
                     && SourceDependencyScope.admits(sourceForms.get(0), other.sourceForms.get(0))
@@ -1068,6 +1465,9 @@ public final class CanonicalDistance {
                     && GuardedDomainCarriers.admits(sourceForms.get(0), other.sourceForms.get(0))
                     && GuardedDomainCarriers.admits(normalForms.get(0), other.normalForms.get(0)))
                 return MultiplicityOrder.GUARDED_CARRIERS;
+            if (sourceForms.size() == 1 && other.sourceForms.size() == 1 && normalForms.size() == 1 && other.normalForms.size() == 1
+                    && SourceDependencyScope.admitsCoScoped(sourceForms.get(0), other.sourceForms.get(0))
+                    && SourceDependencyScope.admitsCoScoped(normalForms.get(0), other.normalForms.get(0))) return MultiplicityOrder.COSCOPED;
             return MultiplicityOrder.UNSUPPORTED_MIXED;
         }
 
@@ -1231,7 +1631,8 @@ public final class CanonicalDistance {
         if (comparison != 0) {
             return comparison;
         }
-        comparison = order == MultiplicityOrder.LEXICAL || order == MultiplicityOrder.TEMPORAL_LEXICAL || order == MultiplicityOrder.GUARDED_CARRIERS
+        comparison = order == MultiplicityOrder.LEXICAL || order == MultiplicityOrder.TEMPORAL_LEXICAL || order == MultiplicityOrder.TEMPORAL_GUARDED
+                || order == MultiplicityOrder.GUARDED_CARRIERS || order == MultiplicityOrder.DEPENDENT_PAID_LEXICAL || order == MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION
                 ? left.getCardinality().name().compareTo(right.getCardinality().name())
                 : left.getCardinality().compareTo(right.getCardinality());
         if (comparison != 0) {
@@ -1403,7 +1804,10 @@ public final class CanonicalDistance {
             EGraphMetadata leftMetadata,
             EGraphMetadata rightMetadata) {
         var context = TEMPORAL_CONTEXT.get();
-        if (context != null && context.multiplicityOrder() == MultiplicityOrder.SOURCE_ORDERED)
+        if (context != null && context.multiplicityOrder().dependentPaid())
+            return dependentAlignment(context.left(), context.right(), left.get(0), right.get(0));
+        if (context != null && (context.multiplicityOrder() == MultiplicityOrder.SOURCE_ORDERED
+                || context.multiplicityOrder() == MultiplicityOrder.COSCOPED))
             return sourceOrderedMatrixAlignment(left.get(0), right.get(0), leftMetadata, rightMetadata);
         if (context != null && context.multiplicityOrder() == MultiplicityOrder.SOURCE_GAPPED)
             return gappedSourceMatrixAlignment(left.get(0), right.get(0), leftMetadata, rightMetadata);
@@ -1509,24 +1913,118 @@ public final class CanonicalDistance {
         return endpoint.metadata.groupedOrders(form, prefix).stream().anyMatch(order -> java.util.Arrays.equals(order, proposed));
     }
 
+    private static Set<String> fixedOuterNames(NormalForm form) {
+        return java.util.stream.Stream.concat(form.getMatrixQuantiVars().stream(), form.getParams().stream())
+                .map(QuantiVar::getName).collect(java.util.stream.Collectors.toSet());
+    }
+
+    /** An original parameter diagonal fixes both operands. An insertion or
+     * deletion locks its unpaired operand out of every matrix correspondence. */
+    private static MatrixAlignment editedParameterMatrixAlignment(Prepared left, Prepared right) {
+        var a = left.normalForms.get(0);
+        var b = right.normalForms.get(0);
+        var source = a.getParams();
+        var target = b.getParams();
+        var sourcePrefix = canonicalQuantifierOrder(a.getMatrixQuantiVars());
+        var targetPrefix = canonicalQuantifierOrder(b.getMatrixQuantiVars());
+        var prefixDp = quantificationDp(sourcePrefix, targetPrefix);
+        if (prefixDp[sourcePrefix.size()][targetPrefix.size()] == 0 && FixedParameterContext.admits(a, b)) {
+            var links = new LinkedHashMap<String, String>();
+            FixedParameterContext.link(a, b, links);
+            var lockedB = Set.copyOf(links.values());
+            var choice = new BestMapping();
+            int cost = matrixDistance(a, b, links, links.keySet(), lockedB, left.metadata, right.metadata, choice);
+            var selected = new MatrixAlignment(cost, choice.mapping, links.keySet(), lockedB);
+            selected.parameterPath = java.util.stream.IntStream.range(0, source.size())
+                    .mapToObj(i -> new DeclarationReplay.Move(i, i)).toList();
+            if (DECISIONS.get() != null) selected.phases = List.of(DECISIONS.get().lastPhase);
+            return selected;
+        }
+        var sourceOrders = FastGroupedDeclarationOrbit.fixedParameterPrefixOrders(left.sourceForms.get(0), a, sourcePrefix);
+        var targetOrders = FastGroupedDeclarationOrbit.fixedParameterPrefixOrders(right.sourceForms.get(0), b, targetPrefix);
+        var budget = new FastGroupedDeclarationOrbit.Budget();
+        var lockedA = fixedOuterNames(a);
+        var lockedB = fixedOuterNames(b);
+        var best = new MatrixAlignment[1];
+        var bestExisting = new boolean[1];
+        var sourceParameters = source.stream().map(QuantiVar::getName).toList();
+        var targetParameters = target.stream().map(QuantiVar::getName).toList();
+        var capture = DECISIONS.get();
+        FastPaidDeclarationAlignment.enumerateSelected(source, target, quantificationDp(source, target),
+                CanonicalDistance::quantifierUpdateCost, (parameterPayments, parameters) -> {
+            var parameterLinks = new LinkedHashMap<String, String>();
+            putPathLinks(source, target, parameters, parameterLinks);
+            var priorMaps = new HashMap<Map<String,String>, Map<String,String>>();
+            FastPaidDeclarationAlignment.enumerateSelected(sourcePrefix, targetPrefix, prefixDp,
+                    CanonicalDistance::quantifierUpdateCost, (paid, prefix) -> {
+                var prefixLinks = new LinkedHashMap<String, String>();
+                putPathLinks(sourcePrefix, targetPrefix, prefix, prefixLinks);
+                // A source exchange precedes a target exchange with the same cost and mapping.
+                for (int[] q : targetOrders) for (int[] p : sourceOrders) {
+                    budget.spend();
+                    var links = new LinkedHashMap<>(parameterLinks);
+                    links.putAll(FastGroupedDeclarationOrbit.transport(sourcePrefix, targetPrefix, prefixLinks, p, q));
+                    var prefixPaid = FastGroupedDeclarationOrbit.transport(sourcePrefix, targetPrefix, paid, p, q);
+                    var prior = priorMaps.computeIfAbsent(prefixPaid, key -> {
+                        var fixed = new LinkedHashMap<>(parameterLinks);
+                        fixed.putAll(key);
+                        var from = new HashSet<>(sourceParameters);
+                        var to = new HashSet<>(targetParameters);
+                        from.addAll(key.keySet());
+                        to.addAll(key.values());
+                        var ordinary = new BestMapping();
+                        matrixDistance(a, b, fixed, from, to, left.metadata, right.metadata, ordinary);
+                        return ordinary.mapping;
+                    });
+                    int cost = matrixDistance(a, b, links, lockedA, lockedB, left.metadata, right.metadata);
+                    boolean existing = links.equals(prior);
+                    boolean canonical = FastGroupedDeclarationOrbit.isIdentity(p) && FastGroupedDeclarationOrbit.isIdentity(q);
+                    if (best[0] != null && (cost > best[0].distance || cost == best[0].distance
+                            && !(canonical && best[0].sourceOrder != null
+                                || canonical == (best[0].sourceOrder == null) && existing && !bestExisting[0]))) continue;
+                    var selected = new MatrixAlignment(cost, links, lockedA, lockedB);
+                    selected.paidCorrespondence = prefixPaid;
+                    selected.declarationPath = prefix;
+                    selected.parameterPath = parameters;
+                    if (!canonical) { selected.sourceOrder = p; selected.targetOrder = q; }
+                    if (capture != null) selected.phases = List.of(capture.lastPhase);
+                    best[0] = selected;
+                    bestExisting[0] = existing;
+                }
+            }, true);
+        }, true);
+        return Objects.requireNonNull(best[0], "Missing ordered parameter path");
+    }
+
+    private static void putPathLinks(List<QuantiVar> source, List<QuantiVar> target,
+            List<DeclarationReplay.Move> path, Map<String, String> links) {
+        for (var move : path) if (move.left() >= 0 && move.right() >= 0)
+            links.put(source.get(move.left()).getName(), target.get(move.right()).getName());
+    }
+
     /** Every surviving reference in this source-issued chain keeps its original owner. */
     private static MatrixAlignment sourceOrderedMatrixAlignment(NormalForm left, NormalForm right,
             EGraphMetadata leftMetadata, EGraphMetadata rightMetadata) {
-        var source = left.getMatrixQuantiVars();
-        var target = right.getMatrixQuantiVars();
+        var source = canonicalQuantifierOrder(left.getMatrixQuantiVars());
+        var target = canonicalQuantifierOrder(right.getMatrixQuantiVars());
         var links = new LinkedHashMap<String, String>();
+        FixedParameterContext.link(left, right, links);
         var paid = new LinkedHashMap<String, String>();
         var moves = new ArrayList<is.fivefivefive.CanDis.metric.DeclarationReplay.Move>();
-        for (int i = 0; i < source.size(); i++) {
+        int paired = Math.min(source.size(), target.size());
+        for (int i = 0; i < paired; i++) {
             var a = source.get(i);
             var b = target.get(i);
             links.put(a.getName(), b.getName());
             if (quantifierUpdateCost(a, b) != 0) paid.put(a.getName(), b.getName());
             moves.add(new is.fivefivefive.CanDis.metric.DeclarationReplay.Move(i, i));
         }
-        var targets = Set.copyOf(links.values());
-        int cost = matrixDistance(left, right, links, links.keySet(), targets, leftMetadata, rightMetadata);
-        var result = new MatrixAlignment(cost, links, links.keySet(), targets);
+        for (int i = paired; i < source.size(); i++) moves.add(new is.fivefivefive.CanDis.metric.DeclarationReplay.Move(i, -1));
+        for (int j = paired; j < target.size(); j++) moves.add(new is.fivefivefive.CanDis.metric.DeclarationReplay.Move(-1, j));
+        var from = fixedOuterNames(left);
+        var to = fixedOuterNames(right);
+        int cost = matrixDistance(left, right, links, from, to, leftMetadata, rightMetadata);
+        var result = new MatrixAlignment(cost, links, from, to);
         result.paidCorrespondence = Map.copyOf(paid);
         result.declarationPath = List.copyOf(moves);
         if (DECISIONS.get() != null) result.phases = List.of(DECISIONS.get().lastPhase);
@@ -1561,15 +2059,27 @@ public final class CanonicalDistance {
         return Objects.requireNonNull(best[0], "Missing minimum declaration path");
     }
 
+    private static MatrixAlignment dependentAlignment(Prepared left, Prepared right, NormalForm a, NormalForm b) {
+        boolean projected = TEMPORAL_CONTEXT.get().multiplicityOrder() == MultiplicityOrder.GUARDED_SINGLETON_PRESENTATION;
+        return paidDeclarationMatrixAlignment(a, b, left.metadata, right.metadata,
+                FastGroupedDeclarationOrbit.dependentOrders(left.sourceForms.get(0), a, canonicalQuantifierOrder(a.getMatrixQuantiVars()), projected),
+                FastGroupedDeclarationOrbit.dependentOrders(right.sourceForms.get(0), b, canonicalQuantifierOrder(b.getMatrixQuantiVars()), projected));
+    }
+
     private static MatrixAlignment paidDeclarationMatrixAlignment(NormalForm left,NormalForm right,
             EGraphMetadata leftMetadata,EGraphMetadata rightMetadata) {
+        return paidDeclarationMatrixAlignment(left, right, leftMetadata, rightMetadata,
+                leftMetadata.groupedOrders(left,canonicalQuantifierOrder(left.getMatrixQuantiVars())),
+                rightMetadata.groupedOrders(right,canonicalQuantifierOrder(right.getMatrixQuantiVars())));
+    }
+
+    private static MatrixAlignment paidDeclarationMatrixAlignment(NormalForm left,NormalForm right,
+            EGraphMetadata leftMetadata,EGraphMetadata rightMetadata,List<int[]> sourceOrders,List<int[]> targetOrders) {
         List<QuantiVar> a = canonicalQuantifierOrder(left.getMatrixQuantiVars());
         List<QuantiVar> b = canonicalQuantifierOrder(right.getMatrixQuantiVars());
         if (a.size() > FastPaidDeclarationAlignment.MAX_DECLARATIONS
                 || b.size() > FastPaidDeclarationAlignment.MAX_DECLARATIONS)
             throw new is.fivefivefive.CanDis.metric.TraceResources.Exhausted("PAID_DECLARATION_SIZE_BUDGET");
-        var sourceOrders=leftMetadata.groupedOrders(left,a);
-        var targetOrders=rightMetadata.groupedOrders(right,b);
         Set<String> sourceCensus = new HashSet<>(), targetCensus = new HashSet<>();
         for(var variable:a)sourceCensus.add(variable.getName());
         for(var variable:b)targetCensus.add(variable.getName());
@@ -2899,8 +3409,8 @@ public final class CanonicalDistance {
         var source = variableBindings(left).values();
         var target = variableBindings(right).values();
         return source.stream().allMatch(b -> b.role == BindingRole.MATRIX && b.exchangeBlock == 0)
-                && target.stream().allMatch(b -> b.role == BindingRole.MATRIX)
-                && target.stream().anyMatch(b -> b.exchangeBlock > 0);
+                && target.stream().allMatch(b -> b.role == BindingRole.MATRIX || b.role == BindingRole.LOCAL)
+                && target.stream().anyMatch(b -> b.role == BindingRole.MATRIX && b.exchangeBlock > 0);
     }
 
     private static int paidPriorDistance(NormalForm left, NormalForm right, Map<String,String> paid,
@@ -2918,9 +3428,14 @@ public final class CanonicalDistance {
         // most one target block. On a tie keep the earliest attaining target
         // block. The ordinary typed search chooses the actual links within it.
         var blocks = new java.util.TreeMap<Integer,Map<String,BindingDescriptor>>();
-        target.forEach((name, binding) -> blocks
-                .computeIfAbsent(binding.exchangeBlock, unused -> new java.util.LinkedHashMap<>())
-                .put(name,binding));
+        target.forEach((name, binding) -> {
+            // Only matrix binders can match a source block made entirely of matrix
+            // binders. Lexical locals remain in the matrix evaluated for each block.
+            if (binding.role == BindingRole.MATRIX) {
+                blocks.computeIfAbsent(binding.exchangeBlock, unused -> new java.util.LinkedHashMap<>())
+                        .put(name,binding);
+            }
+        });
         int maximumMatches = -1;
         int minimum = Integer.MAX_VALUE;
         var capture = DECISIONS.get();
@@ -3758,6 +4273,7 @@ public final class CanonicalDistance {
                 new IdentityHashMap<>();
         private long memoPairs;
         private List<MatrixDecision.Edge<EGraphNode>> edges;
+        private final TraceResources captureResources;
 
         private EGraphDistanceContext(
                 Map<String, String> variableMapping,
@@ -3773,6 +4289,7 @@ public final class CanonicalDistance {
             var temporal=TEMPORAL_CONTEXT.get();
             this.temporalPayments=temporal==null?null:temporal.payments();
             decisions=capture?new IdentityHashMap<>():null;
+            captureResources = !capture ? null : DECISIONS.get() == null ? new TraceResources() : DECISIONS.get().resources;
         }
         private MatrixDecision<EGraphNode> decision(EGraphNode a,EGraphNode b) {
             if(a==null||b==null)return MatrixDecision.whole(a,b,nodeSize(a==null?b:a,a!=null));
@@ -3986,7 +4503,7 @@ public final class CanonicalDistance {
 
             int[] previous = intArray(right.size() + 1);
             int[] current = intArray(right.size() + 1);
-            if(decisions!=null)DECISIONS.get().resources.cells((long)left.size()+1,(long)right.size()+1);
+            if(captureResources!=null)captureResources.cells((long)left.size()+1,(long)right.size()+1);
             int[][] retained=decisions==null?null:intMatrix(left.size()+1,right.size()+1);
             for (int j = 1; j <= right.size(); j++) {
                 previous[j] = Math.addExact(
@@ -4450,7 +4967,7 @@ public final class CanonicalDistance {
     }
 
     private static String typeKey(QuantiVar qv) {
-        String type = qv.getTypeName();
+        String type = qv.getRepairTypeName();
         return type == null ? "" : type;
     }
 
@@ -4683,6 +5200,7 @@ public final class CanonicalDistance {
         private Map<String,String> paidCorrespondence;
         private int[] sourceOrder,targetOrder;
         private List<is.fivefivefive.CanDis.metric.DeclarationReplay.Move> declarationPath;
+        private List<DeclarationReplay.Move> parameterPath;
         private List<ImportDeclarations> importDeclarations;
         private final int distance;
         private final Map<String, String> mapping;

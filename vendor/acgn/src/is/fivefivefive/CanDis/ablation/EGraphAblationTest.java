@@ -128,7 +128,7 @@ public final class EGraphAblationTest {
                 AlloyTerm.node(
                         "BF/IN", AlloyTerm.node("UE/ONE", a), noneTerm),
                 falseTerm);
-        checkAllEquivalent("membership in univ",
+        checkAllDistinct("a synthetic open operand has no current universe evidence",
                 AlloyTerm.node("BF/IN", a, univTerm), trueTerm);
         checkAllEquivalent("intersection with none",
                 AlloyTerm.node("BE/INTERSECT", a, noneTerm), noneTerm);
@@ -196,9 +196,12 @@ public final class EGraphAblationTest {
                 predicateWithDomain("x", syntheticCarrier, shadowedSet),
                 predicateWithDomain("x", syntheticCarrier, shadowedFalse));
 
-        checkParsedBinding("A", "", true);
-        checkParsedBinding("one A", "", true);
-        checkParsedBinding("some A", "", true);
+        checkParsedBinding("A", "", false);
+        checkParsedBinding("set A", "all x: A | ", true);
+        checkParsedBinding("one A", "", false);
+        checkParsedBinding("set A", "all x: one A | ", true);
+        checkParsedBinding("some A", "", false);
+        checkParsedBinding("set A", "all x: some A | ", true);
         checkParsedBinding("set A", "", false);
         checkParsedBinding("lone A", "", false);
         checkParsedBinding("some A", "all x: set A | ", false);

@@ -9,7 +9,7 @@ import static is.fivefivefive.CanDis.augmentation.SplitClassifier.*;
 /** Projection and relative complement of a typed comprehension. */
 final class ClassifiedSet {
     private ClassifiedSet() {}
-    static Arm read(Expr source,int width) {
+    static <T> Parsed<T> read(Expr source,ScopedClassifier.Reader<T> reader) {
         var eq=binary(source,EQUALS); if(eq==null) return null;
         Expr s=eq.left.deNOP(), body=eq.right.deNOP();
         if(!(s instanceof Sig)) {var swap=s; s=body; body=swap;}
@@ -19,8 +19,8 @@ final class ClassifiedSet {
                 minus.right.deNOP() instanceof ExprQt q && q.op==ExprQt.Op.COMPREHENSION &&
                 q.decls.size()==1 && ScopedOperands.singletonDomain(q.decls.get(0))==d &&
                 !d.builtin && ScopedOperands.contained(selected,d)) {
-            var r=ScopedClassifier.test(q.sub,q.decls.get(0).names.get(0),d,selected,true,width);
-            return r==null?null:new Arm(Role.BOTH,source,q.decls,r,Shape.DIFFERENCE);
+            var r=reader.test(q.sub,q.decls.get(0).names.get(0),d,selected,true);
+            return r==null?null:new Parsed<>(Role.BOTH,source,q.decls,r,Shape.DIFFERENCE);
         }
         var join=binary(body,JOIN); if(join==null) return null;
         boolean left=join.left.deNOP() instanceof Sig;
@@ -48,12 +48,12 @@ final class ClassifiedSet {
             if(!column && !(pair.left.deNOP()==x && pair.right.deNOP()==w)) continue;
             var converse=sub(in.right,ExprUnary.Op.TRANSPOSE); column^=converse!=null;
             if(!((converse==null?in.right.deNOP():converse) instanceof Sig.Field f)) continue;
-            var r=ScopedClassifier.test(parts.get(1-i),x,d,selected,false,width);
-            if(r==null || r.key().field()!=f || r.key().column()!=column || !rejectsZero(r.key())) continue;
+            var r=reader.test(parts.get(1-i),x,d,selected,false);
+            if(r==null || !reader.projects(r,f,column)) continue;
             var products=f.type().fold(); if(products.size()!=1 || products.get(0).size()!=2) continue;
             var varying=products.get(0).get(column?0:1);
             if(ScopedOperands.contained(varying,outer) && ScopedOperands.contained(varying,domains.get(wi)))
-                return new Arm(Role.BOTH,source,q.decls,r,Shape.PROJECTION);
+                return new Parsed<>(Role.BOTH,source,q.decls,r,Shape.PROJECTION);
         }
         return null;
     }

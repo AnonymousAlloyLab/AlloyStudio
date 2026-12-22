@@ -79,11 +79,11 @@ class NearestCorrectTests(unittest.TestCase):
         self.assertEqual(result['operations'][0]['replacementOperator'], 'some')
 
     def test_correct_formulation_can_match_zero_while_oracle_is_positive(self):
-        # Both formulas express absence of self-loops; Fast Rewrite retains
-        # different canonical shapes. The admitted variant must count as a target.
-        correct_variant = 'all x:A | x not in x.r'
-        oracle = 'no iden & r'
-        self.assertGreater(pair(correct_variant, oracle)['distance'], 0)
+        # v3.8 recognizes the one-step no-self-edge law. Both formulas below
+        # forbid a three-step return, which still has distinct canonical forms.
+        correct_variant = 'all x:A | x not in x.r.r.r'
+        oracle = 'no iden & r.r.r'
+        self.assertEqual(pair(correct_variant, oracle)['distance'], 11)
         result = run_request(pool_request(correct_variant, [oracle, correct_variant]))
         self.assert_complete(result, 2)
         self.assertEqual(result['distance'], 0)

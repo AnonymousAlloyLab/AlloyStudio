@@ -132,7 +132,7 @@ class CanonicalStructureTests(unittest.TestCase):
         return span
 
     def test_identical_relation_occurrences_have_distinct_exact_structural_locations(self):
-        result = self.locate('some (A.r) and no (A.s)')
+        result = self.locate('one (A.r) and lone (A.s)')
         repeated = [op for op in result['operations'] if op['component'] == 'matrix' and op['expected'] == 'A']
         self.assertEqual(len(repeated), 2)
         ranges = [self.span(result, op) for op in repeated]
@@ -168,7 +168,7 @@ class CanonicalStructureTests(unittest.TestCase):
 
     def test_binding_metric_order_maps_back_to_render_order_by_identity(self):
         environment = 'sig A {s:set A}\nsig B {r:set B, t:set A}\n'
-        # Both metric paths order the declarations by type (A, B). The v3.5
+        # Both metric paths order the declarations by type (A, B). The current
         # canonical display puts B first in the joined relation example only.
         for matrix, first_displayed in [('no x.r and no y.s', 'A'), ('x.r.t = y.s', 'B')]:
             with self.subTest(matrix=matrix):
@@ -184,12 +184,12 @@ class CanonicalStructureTests(unittest.TestCase):
                     self.assertGreater(a['start'], b['start'])
 
     def test_insertion_anchor_selects_the_existing_node_without_target_expression(self):
-        result = self.locate('some (A.r) and no (A.s)')
+        result = self.locate('one (A.r) and lone (A.s)')
         join = next(op for op in result['operations'] if op.get('expected') == '(A . s)')
         operation = {'kind': 'insert', 'component': 'matrix', 'path': join['path'],
                      'sourceRole': 'insertion-anchor', 'sourceTerm': 'WRONG_TEXT',
                      'targetExpression': 'PRIVATE_TARGET_NOT_USED'}
-        result = self.locate('some (A.r) and no (A.s)', operations=[operation])
+        result = self.locate('one (A.r) and lone (A.s)', operations=[operation])
         span = self.span(result, result['operations'][0])
         self.assertEqual(utf16_slice(result['forms'][0], span['start'], span['end']), '(A . s)')
         self.assertIn('anchor', result['operations'][0]['canonicalLocation']['reason'])
@@ -197,7 +197,7 @@ class CanonicalStructureTests(unittest.TestCase):
 
     def test_missing_quantifier_has_form_context_and_no_fake_existing_node(self):
         operation = {'kind': 'insert', 'component': 'quantifier', 'path': 'normalForm[0].quantifier[1]'}
-        result = self.locate('all x:A | no x.r', operations=[operation])
+        result = self.locate('all x:A | some x.r.r', operations=[operation])
         location = result['operations'][0]['canonicalLocation']
         self.assertEqual(location['precision'], 'form')
         self.assertEqual(location['ranges'], [{'formIndex': 0, 'start': 0, 'end': len(result['forms'][0])}])

@@ -128,10 +128,12 @@ public class Alloy4FunAugmenter {
         stageStarted = beginStage("Comparing canonically equivalent correct pairs");
         CorrectPoolEquivalences correctPoolEquivalences =
                 correctAstDifferentCanonicalEquivalentPairs(groups, options.threadCount);
+        var forms = defaultPoolForms(groups, correctPoolEquivalences);
         writeDefaultPoolComparisons(options.outputDir.resolve("default_correct_pool_equivalences.jsonl"),
-                correctPoolEquivalences);
+                correctPoolEquivalences, forms);
         writeDefaultPoolCounts(options.outputDir.resolve("default_correct_pool_counts.json"),
-                groups, correctPoolEquivalences);
+                groups, correctPoolEquivalences, forms);
+        writeDefaultPoolForms(options.outputDir.resolve("default_correct_pool_forms.jsonl"), groups, forms);
         writeCorrectPoolEquivalenceJson(
                 options.outputDir.resolve("correct_ast_diff_canonical_equiv.json"),
                 options,
@@ -453,10 +455,10 @@ public class Alloy4FunAugmenter {
                 } else {
                     record.studentCanonical = canonicalCache.computeIfAbsent(
                             RepresentationKey.student(record),
-                            key -> Canonical.prepare(studentGraph));
+                            key -> Canonical.prepareIndependent(studentGraph));
                     record.oracleCanonical = canonicalCache.computeIfAbsent(
                             RepresentationKey.oracle(record),
-                            key -> Canonical.prepare(oracleGraph));
+                            key -> Canonical.prepareIndependent(oracleGraph));
                     record.studentExact = exactCache.computeIfAbsent(
                             RepresentationKey.student(record),
                             key -> CanonicalAlloyPipeline.prepare(record.studentCanonical)
@@ -517,7 +519,7 @@ public class Alloy4FunAugmenter {
             if (graph == null) {
                 throw new IllegalStateException("Could not find predicate graph in MASG forest.");
             }
-            Canonical.Prepared legacy = Canonical.prepare(graph);
+            Canonical.Prepared legacy = Canonical.prepareIndependent(graph);
             return new PreparedPair(
                     legacy,
                     CanonicalAlloyPipeline.prepare(legacy).compactForComparison());
@@ -1303,8 +1305,11 @@ public class Alloy4FunAugmenter {
                 throw new IllegalStateException("Scoped pool comparison: "+referenceLocation(left)
                         +" versus "+referenceLocation(right),ex);
             }
-            boolean certificateCandidate = left.canonicalSize == right.canonicalSize;
-            boolean fastRewriteCandidate = left.legacyCanonicalSize == right.legacyCanonicalSize;
+            // Either retained root can witness a structural zero.
+            boolean certificateCandidate = left.canonicalSize == right.canonicalSize
+                    || left.exact.originalRoot().repairObservationSize() == right.exact.originalRoot().repairObservationSize();
+            boolean fastRewriteCandidate = left.legacyCanonicalSize == right.legacyCanonicalSize
+                    || Canonical.canonicalFormSize(left.canonical.originalRoot()) == Canonical.canonicalFormSize(right.canonical.originalRoot());
             if (!certificateCandidate && !fastRewriteCandidate) {
                 continue;
             }
@@ -1363,16 +1368,77 @@ public class Alloy4FunAugmenter {
     private record ScopedPoolPair(QuestionGroup group, Reference left, Reference right, CommandComparison.Decision rule) {}
     private record PoolKey(QuestionGroup group,Reference left,Reference right) {}
 
-    private static void writeDefaultPoolComparisons(Path path,CorrectPoolEquivalences pairs) throws IOException {
-        var zero=new HashSet<PoolKey>();
-        for(var p:pairs.certificateIntegrated) zero.add(new PoolKey(p.group,p.left,p.right));
+    // Keep direct scalar comparisons separate from both proof closures. A key
+    // names the chosen certified observation within one question and invariant.
+    private record PoolForms(Set<PoolKey> zeros, Map<Reference,Reference> direct,
+                             Map<Reference,Reference> structural, Map<Reference,Reference> scoped,
+                             Set<QuestionGroup> missingContext) {}
+
+    private static final Comparator<Reference> REPRESENTATIVE_ORDER = Comparator
+            .comparingInt((Reference ref) -> ref.exact.representativeTreeSize())
+            .thenComparing(ref -> ref.exact.digest())
+            .thenComparing(ref -> ref.exact.stableForm());
+
+    private static PoolForms defaultPoolForms(Map<String,QuestionGroup> groups, CorrectPoolEquivalences pairs) {
+        var direct = new java.util.IdentityHashMap<Reference,Reference>();
+        for (var group : groups.values())
+            for (var ref : group.references) direct.put(ref, ref);
+        var zeros = new HashSet<PoolKey>();
+        for (var p : pairs.certificateIntegrated) {
+            zeros.add(new PoolKey(p.group, p.left, p.right));
+            unionCanonicalForms(direct, p.left, p.right);
+        }
+        var structural = new java.util.IdentityHashMap<>(direct);
+        var missing = new HashSet<QuestionGroup>();
+        for (var p : pairs.scoped) {
+            if (p.rule == null) missing.add(p.group);
+            else if (!p.rule.structuralRules().isEmpty()) unionCanonicalForms(structural, p.left, p.right);
+        }
+        var scoped = new java.util.IdentityHashMap<>(structural);
+        for (var p : pairs.scoped) {
+            // A missing shared command invalidates the scoped partition of the
+            // entire pool, including paths through otherwise compatible pairs.
+            if (!missing.contains(p.group) && p.rule.matched()) unionCanonicalForms(scoped, p.left, p.right);
+        }
+        return new PoolForms(zeros, direct, representatives(groups, structural, Set.of()),
+                representatives(groups, scoped, missing), missing);
+    }
+
+    private static Map<Reference,Reference> representatives(Map<String,QuestionGroup> groups,
+            Map<Reference,Reference> parents, Set<QuestionGroup> excluded) {
+        var selected = new java.util.IdentityHashMap<Reference,Reference>();
+        for (var group : groups.values()) {
+            if (excluded.contains(group)) continue;
+            var best = new java.util.IdentityHashMap<Reference,Reference>();
+            for (var ref : group.references) {
+                best.merge(canonicalRoot(parents, ref), ref,
+                        (a, b) -> REPRESENTATIVE_ORDER.compare(a, b) <= 0 ? a : b);
+            }
+            var keys = new HashSet<String>();
+            for (var rep : best.values()) {
+                if (!keys.add(rep.exact.digest())) throw new IllegalStateException(
+                        "One certified digest spans distinct classes in " + group.questionSet + "/" + group.invariantId);
+            }
+            for (var ref : group.references) selected.put(ref, best.get(canonicalRoot(parents, ref)));
+        }
+        return selected;
+    }
+
+    private static void writeDefaultPoolComparisons(Path path, CorrectPoolEquivalences pairs, PoolForms forms)
+            throws IOException {
         try (var out=outputWriter(path)) {
             for(var p:pairs.scoped) {
-                boolean structural=zero.contains(new PoolKey(p.group,p.left,p.right));
+                boolean structural=forms.zeros.contains(new PoolKey(p.group,p.left,p.right));
+                boolean available = !forms.missingContext.contains(p.group);
                 var d=p.rule;
                 var row=new org.json.JSONObject().put("questionSet",p.group.questionSet).put("invariantId",p.group.invariantId)
                         .put("left",p.left.augmentedName).put("right",p.right.augmentedName)
                         .put("leftSource",p.left.source.relativePath).put("rightSource",p.right.source.relativePath)
+                        .put("structuralRules",d == null ? List.of() : d.structuralRules())
+                        .put("leftStructuralKey",forms.structural.get(p.left).exact.digest())
+                        .put("rightStructuralKey",forms.structural.get(p.right).exact.digest())
+                        .put("leftCanonicalKey",available ? forms.scoped.get(p.left).exact.digest() : org.json.JSONObject.NULL)
+                        .put("rightCanonicalKey",available ? forms.scoped.get(p.right).exact.digest() : org.json.JSONObject.NULL)
                         .put("structuralZero",structural).put("equivalent",structural || d!=null && d.matched())
                         .put("scopeStatus",d==null?"NO_COMMON_COMMAND":d.matched()?"FIXED_COMMAND_RULE":"NO_RULE_MATCH");
                 if(d!=null) row.put("rules",d.rules()).put("bitwidth",d.bitwidth()).put("traceMin",d.traceMin())
@@ -1383,44 +1449,73 @@ public class Alloy4FunAugmenter {
         }
     }
 
+    private static void writeDefaultPoolForms(Path path, Map<String,QuestionGroup> groups, PoolForms forms)
+            throws IOException {
+        try (var out = outputWriter(path)) {
+            for (var group : groups.values()) {
+                var structural = new LinkedHashMap<Reference,org.json.JSONArray>();
+                var scoped = new LinkedHashMap<Reference,org.json.JSONArray>();
+                for (var ref : group.references) {
+                    var member = new org.json.JSONObject().put("name", ref.augmentedName)
+                            .put("source", ref.source.relativePath).put("digest", ref.exact.digest())
+                            .put("size", ref.exact.representativeTreeSize());
+                    structural.computeIfAbsent(forms.structural.get(ref), k -> new org.json.JSONArray()).put(member);
+                    if (!forms.missingContext.contains(group))
+                        scoped.computeIfAbsent(forms.scoped.get(ref), k -> new org.json.JSONArray()).put(member);
+                }
+                // The least member of a union is also the least member of its
+                // own structural class. Serialize that stable form only once.
+                if (!structural.keySet().containsAll(scoped.keySet()))
+                    throw new IllegalStateException("Inconsistent pooled representative selection");
+                for (var entry : structural.entrySet()) {
+                    var rep = entry.getKey();
+                    var row = new org.json.JSONObject().put("questionSet", group.questionSet)
+                            .put("invariantId", group.invariantId).put("representative", rep.augmentedName)
+                            .put("digest", rep.exact.digest()).put("size", rep.exact.representativeTreeSize())
+                            .put("stableForm", rep.exact.stableForm()).put("structuralMembers", entry.getValue())
+                            .put("canonicalMembers", scoped.getOrDefault(rep, new org.json.JSONArray()));
+                    out.write(row.toString());
+                    out.write('\n');
+                }
+            }
+        }
+    }
+
     private static void writeDefaultPoolCounts(Path path, Map<String,QuestionGroup> groups,
-            CorrectPoolEquivalences pairs) throws IOException {
-        var structural = new java.util.IdentityHashMap<Reference,Reference>();
-        for (var group : groups.values())
-            for (var ref : group.references) structural.put(ref, ref);
-        for (var p : pairs.certificateIntegrated) unionCanonicalForms(structural, p.left, p.right);
-        var combined = new java.util.IdentityHashMap<>(structural);
+            CorrectPoolEquivalences pairs, PoolForms forms) throws IOException {
         var comparisons = new HashMap<QuestionGroup,Integer>();
         var unavailable = new HashMap<QuestionGroup,Integer>();
         var matched = new HashMap<QuestionGroup,Integer>();
         for (var p : pairs.scoped) {
             comparisons.merge(p.group, 1, Integer::sum);
             if (p.rule == null) unavailable.merge(p.group, 1, Integer::sum);
-            else if (p.rule.matched()) {
-                matched.merge(p.group, 1, Integer::sum);
-                unionCanonicalForms(combined, p.left, p.right);
-            }
+            else if (p.rule.matched()) matched.merge(p.group, 1, Integer::sum);
         }
-        int before = 0, after = 0;
+        int before = 0, normalized = 0, after = 0;
         var rows = new org.json.JSONArray();
         for (var group : groups.values()) {
             var baseline = new HashSet<Reference>();
-            var scoped = new HashSet<Reference>();
+            var structural = new HashSet<String>();
+            var scoped = new HashSet<String>();
             for (var ref : group.references) {
-                baseline.add(canonicalRoot(structural, ref));
-                scoped.add(canonicalRoot(combined, ref));
+                baseline.add(canonicalRoot(forms.direct, ref));
+                structural.add(forms.structural.get(ref).exact.digest());
+                if (!forms.missingContext.contains(group)) scoped.add(forms.scoped.get(ref).exact.digest());
             }
             int n = group.references.size(), seen = comparisons.getOrDefault(group, 0);
             if ((long) n * (n - 1) / 2 != seen) throw new IllegalStateException("Incomplete distinct pool");
             int missing = unavailable.getOrDefault(group, 0);
             before += baseline.size();
+            normalized += structural.size();
             after += scoped.size();
             rows.put(new org.json.JSONObject().put("questionSet", group.questionSet).put("invariantId", group.invariantId)
                     .put("references", n).put("pairs", seen).put("noCommonCommand", missing)
                     .put("ruleMatches", matched.getOrDefault(group, 0)).put("structuralClasses", baseline.size())
+                    .put("normalizedStructuralClasses", structural.size())
                     .put("commandScopedComponents", missing == 0 ? scoped.size() : org.json.JSONObject.NULL));
         }
         var report = new org.json.JSONObject().put("pools", rows).put("structuralClasses", before)
+                .put("normalizedStructuralClasses", normalized)
                 .put("commandScopedComponents", unavailable.isEmpty() ? after : org.json.JSONObject.NULL);
         try (var out = outputWriter(path)) { out.write(report.toString(2)); out.write('\n'); }
     }
@@ -1534,6 +1629,7 @@ public class Alloy4FunAugmenter {
             writer.write("  \"fastRewriteCanonicalRetained\": true,\n");
             writer.write("  \"defaultCorrectPoolCounts\": \"default_correct_pool_counts.json\",\n");
             writer.write("  \"defaultCorrectPoolComparisons\": \"default_correct_pool_equivalences.jsonl\",\n");
+            writer.write("  \"defaultCorrectPoolForms\": \"default_correct_pool_forms.jsonl\",\n");
             writer.write("  \"legacyCanonicalRetained\": true,\n");
             writer.write("  \"implementationFieldMapping\": {\"certificateIntegrated\": \"canonical*\", "
                     + "\"fastRewrite\": \"legacyCanonical*\"},\n");

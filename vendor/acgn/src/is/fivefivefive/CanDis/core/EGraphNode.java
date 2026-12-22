@@ -1173,6 +1173,10 @@ public final class EGraphNode {
             temporalReferenceAuthorityId = -1L;
             builtinConstantKind = null;
             parserSignatureEvidence = null;
+            if (parsedBinding != null && (this.exactAlloyType == null
+                    || !this.exactAlloyType.sameOccurrenceEvidenceAs(exactAlloyType))) {
+                parsedBinding = null;
+            }
             this.exactAlloyType = exactAlloyType;
         });
     }
@@ -1628,19 +1632,22 @@ public final class EGraphNode {
             requireAdmittedReachableGraph(
                     this, node -> arena.requireMutable(node));
             Set<Integer> active = new HashSet<>();
-            saturate(active);
+            saturate(active, new IdentityHashMap<>());
         });
     }
 
-    private void saturate(Set<Integer> active) {
+    private void saturate(Set<Integer> active, Map<EGraphNode, ExactAlloyType> originalTypes) {
         if (!active.add(eClass.getId())) {
             return;
         }
         arena.requireMutable(this);
         requireAdmittedOccurrence(this);
+        ExactAlloyType originalType = exactAlloyType;
+        var priorTypes = NormalizedRelationType.capture(this, originalTypes);
         for (EClassRef child : new ArrayList<>(childClasses)) {
-            child.getEClass().getRepresentative().saturate(active);
+            child.getEClass().getRepresentative().saturate(active, originalTypes);
         }
+        NormalizedRelationType.refresh(this, priorTypes);
         boolean changed;
         int iterations = 0;
         do {
@@ -1648,6 +1655,11 @@ public final class EGraphNode {
             changed = saturateOnce();
             iterations++;
         } while (changed && iterations < 32);
+        if (originalType != null && exactAlloyType != null && exactAlloyType != originalType
+                && !exactAlloyType.sameOccurrenceEvidenceAs(originalType)
+                && exactAlloyType.isParserCertifiedSetSubfamilyOf(originalType)) {
+            originalTypes.putIfAbsent(this, originalType);
+        }
         active.remove(eClass.getId());
     }
 
@@ -1663,6 +1675,34 @@ public final class EGraphNode {
                 if (!saturateOnce()) break;
             }
         });
+    }
+
+    /** Shared by source normalization and the local e-class saturation loop. */
+    static EGraphNode rexGenRewrite(EGraphNode owner) {
+        return rexGenRewrite(owner, Map.of());
+    }
+
+    static EGraphNode rexGenRewrite(EGraphNode owner,
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
+        if (owner.opcode == Opcode.CLOSURE || owner.opcode == Opcode.RCLOSURE
+                || owner.opcode == Opcode.INTERSECT || owner.opcode == Opcode.JOIN) {
+            EGraphNode algebra = RelationalAlgebraRules.rewrite(owner);
+            if (algebra != null) return algebra;
+        }
+        switch (owner.opcode) {
+            case JOIN:
+                EGraphNode closure = RexGenClosureRules.rewrite(owner);
+                return closure != null ? closure : RexGenJoinRules.rewrite(owner, bindings);
+            case CLOSURE:
+                return RexGenClosureRules.rewrite(owner);
+            case INTERSECT:
+                return RexGenJoinRules.rewrite(owner, bindings);
+            case PLUS:
+            case MINUS:
+                return RexGenSetRules.rewrite(owner);
+            default:
+                return null;
+        }
     }
 
     @LeanVerifiedRewrite({
@@ -1690,6 +1730,15 @@ public final class EGraphNode {
         if (isBooleanRewriteOperator(opcode)
                 && (!hasBooleanRewriteAuthority(this) || !hasBooleanOperands(this))) {
             return false;
+        }
+
+        EGraphNode rexGen = rexGenRewrite(this);
+        if (rexGen != null) {
+            eClass.preserveSnapshot(snapshot());
+            adopt(rexGen);
+            refreshEClassSlots();
+            eClass.recordShape(this);
+            return true;
         }
 
         if (opcode == Opcode.NOT && childClasses.size() == 1) {
@@ -1762,7 +1811,8 @@ public final class EGraphNode {
                     withoutIdentity.add(child);
                 }
             }
-            if (withoutIdentity.size() != rewrittenChildren.size()) {
+            if (withoutIdentity.size() != rewrittenChildren.size() && withoutIdentity.stream()
+                    .allMatch(ref -> hasCurrentUniverseEvidence(ref.getEClass().getRepresentative()))) {
                 eClass.preserveSnapshot(snapshot());
                 if (withoutIdentity.isEmpty()) {
                     adopt(rewrittenChildren.get(0)
@@ -2009,7 +2059,7 @@ public final class EGraphNode {
             if (isNone(lhs)
                     && (isNone(rhs) || hasCompatibleRelationArity(lhs, rhs))) {
                 subset = true;
-            } else if (isUniv(rhs)) {
+            } else if (isUniv(rhs) && hasCurrentUniverseEvidence(lhs)) {
                 subset = true;
             }
             if (subset != null) {
@@ -2028,7 +2078,7 @@ public final class EGraphNode {
             if ((isNone(lhs)
                             && (isNone(rhs)
                                     || hasCompatibleRelationArity(lhs, rhs)))
-                    || isUniv(rhs)) {
+                    || isUniv(rhs) && hasCurrentUniverseEvidence(lhs)) {
                 notSubset = false;
             }
             if (notSubset != null) {
@@ -2052,7 +2102,7 @@ public final class EGraphNode {
                 eClass.recordShape(this);
                 return true;
             }
-            if (isNone(left) || isUniv(right)
+            if (isNone(left) || isUniv(right) && hasCurrentUniverseEvidence(left)
                     || sameInvocation(childClasses.get(0), childClasses.get(1))) {
                 eClass.preserveSnapshot(snapshot());
                 collapseToSetConstant("none");
@@ -2200,8 +2250,9 @@ public final class EGraphNode {
                     eClass.recordShape(this);
                     return true;
                 }
-                List<EClassRef> withoutUniv = removeSetConstant(
-                        childClasses, "univ");
+                List<EClassRef> withoutUniv = containsSetConstant(childClasses, "univ")
+                        && getChildren().stream().allMatch(EGraphNode::hasCurrentUniverseEvidence)
+                        ? removeSetConstant(childClasses, "univ") : childClasses;
                 if (withoutUniv.size() != childClasses.size()) {
                     eClass.preserveSnapshot(snapshot());
                     if (withoutUniv.isEmpty()) {
@@ -2270,7 +2321,8 @@ public final class EGraphNode {
                 }
             }
             if (opcode == Opcode.PLUS) {
-                if (containsSetConstant(childClasses, "univ")) {
+                if (containsSetConstant(childClasses, "univ")
+                        && getChildren().stream().allMatch(EGraphNode::hasCurrentUniverseEvidence)) {
                     eClass.preserveSnapshot(snapshot());
                     collapseToSetConstant("univ");
                     refreshEClassSlots();
@@ -2838,6 +2890,13 @@ public final class EGraphNode {
             empty.preserveSourceOccurrenceLineageFrom(owner);
             return empty;
         }
+        if (!isExactRelationNode(relation)) return null;
+        int endpoint = restriction.opcode == Opcode.DOMAIN ? 0 : relation.exactAlloyType.relationArity() - 1;
+        boolean projected = restrictor.authenticatedSignature() != null
+                && JoinColumnSupport.supports(relation, endpoint, restrictor.authenticatedSignature());
+        if (isUniv(restrictor) ? !hasCurrentUniverseEvidence(relation, endpoint)
+                : !projected && (!hasSourceTypeBound(relation)
+                        || containsParserVariableSignature(restrictor) && !hasCurrentCarrierEvidence(relation))) return null;
         ExactAlloyType carrierType = isUniv(restrictor)
                 ? restrictor.exactAlloyType
                 : parserCertifiedPrimitiveCarrierTermType(
@@ -3021,13 +3080,20 @@ public final class EGraphNode {
     static Boolean parserCertifiedStructuralSubsetComparison(
             EGraphNode owner,
             List<EClassRef> operands) {
+        return parserCertifiedStructuralSubsetComparison(owner, operands, Map.of());
+    }
+
+    static Boolean parserCertifiedStructuralSubsetComparison(
+            EGraphNode owner,
+            List<EClassRef> operands,
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         Boolean negated = parserCertifiedSubsetComparisonNegated(owner);
         if (negated == null || operands == null || operands.size() != 2) {
             return null;
         }
         try {
             if (!parserCertifiedStructuralSubset(
-                    operands.get(0), operands.get(1), new HashSet<>())) {
+                    operands.get(0), operands.get(1), new SubsetSearch(new HashSet<>(), bindings))) {
                 return null;
             }
             return !negated;
@@ -3139,6 +3205,13 @@ public final class EGraphNode {
     static EGraphNode parserCertifiedStructuralLatticeAbsorption(
             EGraphNode owner,
             List<EClassRef> operands) {
+        return parserCertifiedStructuralLatticeAbsorption(owner, operands, Map.of());
+    }
+
+    static EGraphNode parserCertifiedStructuralLatticeAbsorption(
+            EGraphNode owner,
+            List<EClassRef> operands,
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         if (owner == null || operands == null || operands.size() < 2
                 || (owner.opcode != Opcode.PLUS
                         && owner.opcode != Opcode.INTERSECT)
@@ -3146,55 +3219,72 @@ public final class EGraphNode {
             return null;
         }
         try {
-            List<EClassRef> retained = new ArrayList<>(operands.size());
+            EGraphNode direct = absorbStructuralSubsets(owner, operands, bindings);
+            if (direct != null) return direct;
+            // The certification snapshot precedes ACI. A redundant operand can
+            // be hidden on either side of a nested union or intersection.
+            if (operands.stream().noneMatch(op -> owner.sameFlatOperatorInstance(
+                    op.canonical().eClass.getRepresentative()))) return null;
+            List<EClassRef> terms = new ArrayList<>();
             for (EClassRef operand : operands) {
-                retained.add(operand.canonical());
+                collectFlatLatticeOperands(owner, operand, terms);
             }
-            boolean changed = false;
-            boolean reduced;
-            do {
-                is.fivefivefive.CanDis.WorkBudget.charge(1L + (long) retained.size() * retained.size());
-                reduced = false;
-                outer:
-                for (int left = 0; left < retained.size(); left++) {
-                    for (int right = 0; right < retained.size(); right++) {
-                        if (left == right
-                                || sameCertifiedContainerInvocation(
-                                        retained.get(left), retained.get(right))
-                                || !parserCertifiedStructuralSubset(
-                                retained.get(left), retained.get(right),
-                                new HashSet<>())) {
-                            continue;
-                        }
-                        int removed = owner.opcode == Opcode.PLUS ? left : right;
-                        retained.remove(removed);
-                        changed = true;
-                        reduced = true;
-                        break outer;
-                    }
-                }
-            } while (reduced && retained.size() > 1);
-            if (!changed || retained.isEmpty()) {
-                return null;
-            }
-            if (retained.size() == 1) {
-                EGraphNode result = retained.get(0).eClass.getRepresentative();
-                return owner.exactAlloyType != null
-                                && result.exactAlloyType != null
-                                && owner.exactAlloyType.sameOccurrenceEvidenceAs(
-                                        result.exactAlloyType)
-                        ? result : null;
-            }
-            EClassRef result = buildDerivedRelationLattice(
-                    owner, owner.opcode, retained);
-            EGraphNode representative = result.eClass.getRepresentative();
-            return owner.exactAlloyType != null
-                            && owner.exactAlloyType.sameOccurrenceEvidenceAs(
-                                    representative.exactAlloyType)
-                    ? representative : null;
+            if (!owner.exactAlloyType.sameOccurrenceEvidenceAs(
+                    derivedLatticeExactType(owner.opcode, terms))) return null;
+            return absorbStructuralSubsets(owner, terms, bindings);
         } catch (IllegalArgumentException | IllegalStateException rejected) {
             return null;
         }
+    }
+
+    private static EGraphNode absorbStructuralSubsets(EGraphNode owner, List<EClassRef> operands,
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
+        List<EClassRef> retained = new ArrayList<>(operands.size());
+        for (EClassRef operand : operands) {
+            retained.add(operand.canonical());
+        }
+        boolean changed = false;
+        boolean reduced;
+        do {
+            is.fivefivefive.CanDis.WorkBudget.charge(1L + (long) retained.size() * retained.size());
+            reduced = false;
+            outer:
+            for (int left = 0; left < retained.size(); left++) {
+                for (int right = 0; right < retained.size(); right++) {
+                    if (left == right
+                            || sameCertifiedContainerInvocation(
+                                    retained.get(left), retained.get(right))
+                            || !parserCertifiedStructuralSubset(
+                            retained.get(left), retained.get(right),
+                            new SubsetSearch(new HashSet<>(), bindings))) {
+                        continue;
+                    }
+                    int removed = owner.opcode == Opcode.PLUS ? left : right;
+                    retained.remove(removed);
+                    changed = true;
+                    reduced = true;
+                    break outer;
+                }
+            }
+        } while (reduced && retained.size() > 1);
+        if (!changed || retained.isEmpty()) {
+            return null;
+        }
+        if (retained.size() == 1) {
+            EGraphNode result = identityInvocationRepresentative(retained.get(0));
+            return owner.exactAlloyType != null && result != null
+                            && result.exactAlloyType != null
+                            && owner.exactAlloyType.sameOccurrenceEvidenceAs(
+                                    result.exactAlloyType)
+                    ? result : null;
+        }
+        EClassRef result = buildDerivedRelationLattice(
+                owner, owner.opcode, retained);
+        EGraphNode representative = result.eClass.getRepresentative();
+        return owner.exactAlloyType != null
+                        && owner.exactAlloyType.sameOccurrenceEvidenceAs(
+                                representative.exactAlloyType)
+                ? representative : null;
     }
 
     /** Resolves an intersection containing a difference and one of its removals. */
@@ -3319,6 +3409,14 @@ public final class EGraphNode {
             EGraphNode owner,
             EClassRef leftInvocation,
             EClassRef rightInvocation) {
+        return parserCertifiedDifferencePartitionNormalization(owner, leftInvocation, rightInvocation, Map.of());
+    }
+
+    static EGraphNode parserCertifiedDifferencePartitionNormalization(
+            EGraphNode owner,
+            EClassRef leftInvocation,
+            EClassRef rightInvocation,
+            Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {
         if (owner == null || leftInvocation == null || rightInvocation == null
                 || owner.opcode != Opcode.MINUS
                 || owner.childClasses.size() != 2
@@ -3336,7 +3434,7 @@ public final class EGraphNode {
                 return null;
             }
             if (parserCertifiedStructuralSubset(
-                    left, right, new HashSet<>())) {
+                    left, right, new SubsetSearch(new HashSet<>(), bindings))) {
                 EGraphNode empty = derivedSetConstant(
                         owner, owner.id, "none", owner.exactAlloyType);
                 empty.preserveSourceOccurrenceLineageFrom(owner);
@@ -3710,10 +3808,17 @@ public final class EGraphNode {
                 ? negated : null;
     }
 
+    private record SubsetSearch(Set<String> activePairs, Map<String, List<ResolvedBindingOrigins.Slot>> bindings) {}
+
+    static boolean parserCertifiedStructuralSubset(
+            EClassRef left, EClassRef right, Set<String> activePairs) {
+        return parserCertifiedStructuralSubset(left, right, new SubsetSearch(activePairs, Map.of()));
+    }
+
     private static boolean parserCertifiedStructuralSubset(
             EClassRef leftInvocation,
             EClassRef rightInvocation,
-            Set<String> activePairs) {
+            SubsetSearch search) {
         EClassRef left = leftInvocation.canonical();
         EClassRef right = rightInvocation.canonical();
         if (!sameParserSetArity(left, right)) {
@@ -3726,54 +3831,56 @@ public final class EGraphNode {
         }
         EGraphNode leftNode = left.eClass.getRepresentative();
         EGraphNode rightNode = right.eClass.getRepresentative();
-        if (isNone(leftNode) || isUniv(rightNode)) {
+        if (isNone(leftNode) || isUniv(rightNode) && hasCurrentUniverseEvidence(leftNode)
+                || isParserCertifiedSubrelationOfFullSignature(leftNode, rightNode)
+                || RexGenSetRules.closureSubset(left, right, search.bindings)) {
             return true;
         }
         String pairKey = leftKey.length() + ":" + leftKey + rightKey;
-        if (!activePairs.add(pairKey)) {
+        if (!search.activePairs.add(pairKey)) {
             return false;
         }
 
         List<EClassRef> leftUnion = subsetExpansionTerms(left, Opcode.PLUS);
         if (leftUnion != null && allStructurallySubset(
-                leftUnion, right, activePairs)) {
+                leftUnion, right, search)) {
             return true;
         }
         List<EClassRef> rightIntersection = subsetExpansionTerms(
                 right, Opcode.INTERSECT);
         if (rightIntersection != null && structurallySubsetOfAll(
-                left, rightIntersection, activePairs)) {
+                left, rightIntersection, search)) {
             return true;
         }
         List<EClassRef> rightUnion = subsetExpansionTerms(right, Opcode.PLUS);
         if (rightUnion != null && structurallySubsetOfAny(
-                left, rightUnion, activePairs)) {
+                left, rightUnion, search)) {
             return true;
         }
         List<EClassRef> leftIntersection = subsetExpansionTerms(
                 left, Opcode.INTERSECT);
         if (leftIntersection != null && anyStructurallySubset(
-                leftIntersection, right, activePairs)) {
+                leftIntersection, right, search)) {
             return true;
         }
 
         EClassRef differenceBase = parserCertifiedDifferenceBase(left);
         if (differenceBase != null && parserCertifiedStructuralSubset(
-                differenceBase, right, activePairs)) {
+                differenceBase, right, search)) {
             return true;
         }
         RestrictionCoordinates restriction =
                 parserCertifiedRestrictionCoordinates(left);
         return restriction != null && parserCertifiedStructuralSubset(
-                restriction.relation, right, activePairs);
+                restriction.relation, right, search);
     }
 
     private static boolean allStructurallySubset(
             List<EClassRef> leftTerms,
             EClassRef right,
-            Set<String> activePairs) {
+            SubsetSearch search) {
         for (EClassRef term : leftTerms) {
-            if (!parserCertifiedStructuralSubset(term, right, activePairs)) {
+            if (!parserCertifiedStructuralSubset(term, right, search)) {
                 return false;
             }
         }
@@ -3783,9 +3890,9 @@ public final class EGraphNode {
     private static boolean structurallySubsetOfAll(
             EClassRef left,
             List<EClassRef> rightTerms,
-            Set<String> activePairs) {
+            SubsetSearch search) {
         for (EClassRef term : rightTerms) {
-            if (!parserCertifiedStructuralSubset(left, term, activePairs)) {
+            if (!parserCertifiedStructuralSubset(left, term, search)) {
                 return false;
             }
         }
@@ -3795,9 +3902,9 @@ public final class EGraphNode {
     private static boolean structurallySubsetOfAny(
             EClassRef left,
             List<EClassRef> rightTerms,
-            Set<String> activePairs) {
+            SubsetSearch search) {
         for (EClassRef term : rightTerms) {
-            if (parserCertifiedStructuralSubset(left, term, activePairs)) {
+            if (parserCertifiedStructuralSubset(left, term, search)) {
                 return true;
             }
         }
@@ -3807,16 +3914,16 @@ public final class EGraphNode {
     private static boolean anyStructurallySubset(
             List<EClassRef> leftTerms,
             EClassRef right,
-            Set<String> activePairs) {
+            SubsetSearch search) {
         for (EClassRef term : leftTerms) {
-            if (parserCertifiedStructuralSubset(term, right, activePairs)) {
+            if (parserCertifiedStructuralSubset(term, right, search)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static List<EClassRef> subsetExpansionTerms(
+    static List<EClassRef> subsetExpansionTerms(
             EClassRef invocation,
             Opcode opcode) {
         EClassRef canonical = invocation.canonical();
@@ -3905,7 +4012,7 @@ public final class EGraphNode {
                 && parts.get(0).authenticatedSignature().isSameParserSignatureAs(carrier);
     }
 
-    private static DifferenceCoordinates parserCertifiedDifferenceCoordinates(
+    static DifferenceCoordinates parserCertifiedDifferenceCoordinates(
             EClassRef invocation) {
         EClassRef canonical = invocation.canonical();
         EGraphNode node = canonical.eClass.getRepresentative();
@@ -4019,7 +4126,7 @@ public final class EGraphNode {
         RestrictionCoordinates restriction =
                 parserCertifiedRestrictionCoordinates(restrictionInvocation);
         if (owner == null || restriction == null
-                || exactRelationArity(restriction.relation) != 1) {
+                || !hasExactRelationArity(restriction.relation.canonical().getEClass().getRepresentative(), 1)) {
             return null;
         }
         try {
@@ -4068,7 +4175,7 @@ public final class EGraphNode {
         return result;
     }
 
-    private static EClassRef composeInvocation(
+    static EClassRef composeInvocation(
             EClassRef outer,
             EClassRef inner) {
         if (inner.slotMap.isEmpty()) {
@@ -4447,8 +4554,10 @@ public final class EGraphNode {
                 || !isParserAuthenticatedFullSignature(carrier)) {
             return false;
         }
-        if (containsTemporalSnapshotBinding(candidate)
-                && carrier.parserSignatureEvidence.isParserVariableSignature()) {
+        if (hasExactRelationArity(candidate, 1)
+                && JoinColumnSupport.supports(candidate, 0, carrier.parserSignatureEvidence)) return true;
+        if (carrier.parserSignatureEvidence.isParserVariableSignature()
+                && !hasCurrentCarrierEvidence(candidate)) {
             return false;
         }
         if (candidate.parserSignatureEvidence != null) {
@@ -4467,7 +4576,7 @@ public final class EGraphNode {
             return false;
         }
         ExactAlloyType candidateType = candidate.exactAlloyType;
-        return candidateType != null
+        return candidateType != null && hasSourceTypeBound(candidate)
                 && candidateType.isParserCertifiedRelationSubfamilyOf(carrierType);
     }
 
@@ -4485,10 +4594,6 @@ public final class EGraphNode {
                 || !candidate.semanticProfile.equals(carrier.semanticProfile)) {
             return false;
         }
-        if (containsTemporalSnapshotBinding(candidate)
-                && containsParserVariableSignature(carrier)) {
-            return false;
-        }
         if (isParserAuthenticatedFullSignature(carrier)) {
             return isParserCertifiedSubrelationOfFullSignature(
                     candidate, carrier);
@@ -4496,36 +4601,86 @@ public final class EGraphNode {
         ExactAlloyType carrierType = parserCertifiedPrimitiveCarrierTermType(
                 carrier,
                 Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (JoinColumnSupport.supportsProduct(candidate, carrierType)) return true;
+        if (containsParserVariableSignature(carrier) && !hasCurrentCarrierEvidence(candidate)) return false;
         ExactAlloyType candidateType = candidate.exactAlloyType;
         return carrierType != null
-                && candidateType != null
+                && candidateType != null && hasSourceTypeBound(candidate)
                 && candidateType.isParserCertifiedSetSubfamilyOf(carrierType);
     }
 
-    private static boolean containsTemporalSnapshotBinding(EGraphNode root) {
-        return containsTemporalSnapshotBinding(
-                root, Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** A declared family can be used as a value bound only when its inputs support it.
+     * Callable formals and opaque function results can have wider, overlapping values. */
+    static boolean hasSourceTypeBound(EGraphNode node) {
+        return hasSourceTypeBound(node, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 
-    private static boolean containsTemporalSnapshotBinding(
-            EGraphNode node,
-            Set<EClass> active) {
-        if (!active.add(node.eClass)) {
-            return false;
+    private static boolean hasSourceTypeBound(EGraphNode node, Set<EClass> seen) {
+        if (!seen.add(node.eClass)) return true;
+        for (EGraphNode alternative : node.eClass.nodes) {
+            if (alternative.opcode == Opcode.CALL || alternative.opcode == Opcode.SHADOW
+                    || alternative.opcode == Opcode.REF) return false;
+            if (alternative.opcode == Opcode.VARIABLE
+                    && (alternative.parsedBinding == null || !alternative.parsedBinding.hasSourceTypeBound())) return false;
+            for (EClassRef child : alternative.childClasses) {
+                if (!hasSourceTypeBound(child.getEClass().getRepresentative(), seen)) return false;
+            }
         }
+        return true;
+    }
+
+    /** Every tuple column lies in the universe of the current state. */
+    static boolean hasCurrentUniverseEvidence(EGraphNode root) {
+        if (root == null) return false;
+        if (hasFixedUniverseBound(root, -1) || hasCurrentCarrierEvidence(root)) return true;
+        if (root.opcode != Opcode.JOIN || !isExactRelationNode(root)) return false;
+        for (int i = 0; i < root.exactAlloyType.relationArity(); i++) {
+            if (!JoinColumnSupport.supports(root, i, null)) return false;
+        }
+        return true;
+    }
+
+    static boolean hasCurrentUniverseEvidence(EGraphNode root, int column) {
+        return hasFixedUniverseBound(root, column) || hasCurrentCarrierEvidence(root)
+                || JoinColumnSupport.supports(root, column, null);
+    }
+
+    static boolean hasFixedUniverseBound(EGraphNode root, int column) {
+        ExactAlloyType type = root.exactAlloyType;
+        if (type == null) return false;
+        boolean fixed = column < 0 ? type.hasStateInvariantUniverseBound() : type.hasStateInvariantUniverseBound(column);
+        return fixed && (type.hasFixedModuleUniverse() || hasSourceTypeBound(root));
+    }
+
+    /** A mutable signature bounds a value only at its evaluation state.
+     * A free read may have been captured from a primed domain, and an opaque
+     * call or field declaration may hide a prime. */
+    static boolean hasCurrentCarrierEvidence(EGraphNode root) {
+        return hasCurrentCarrierEvidence(root, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private static boolean hasCurrentCarrierEvidence(EGraphNode node, Set<EClass> active) {
+        if (!active.add(node.eClass)) return false;
         try {
             for (EGraphNode alternative : node.eClass.nodes) {
-                if (alternative.temporalSnapshotBinding) {
-                    return true;
-                }
-                for (EClassRef child : alternative.childClasses) {
-                    if (containsTemporalSnapshotBinding(
-                            child.eClass.getRepresentative(), active)) {
-                        return true;
+                if (alternative.temporalSnapshotBinding) return false;
+                switch (alternative.opcode) {
+                    case GLOBALBINDING, CONSTANT -> {
+                        FieldRelation field = alternative.authenticatedField();
+                        if (!alternative.childClasses.isEmpty() || alternative.authenticatedSignature() == null
+                                && alternative.builtinConstantKind == null
+                                && (field == null || !field.hasCurrentSignatureBounds())) return false;
                     }
+                    case JOIN, ARROW, PLUS, INTERSECT, MINUS, PLUSPLUS,
+                            DOMAIN, RANGE, TRANSPOSE, CLOSURE, RCLOSURE -> {
+                        for (EClassRef child : alternative.childClasses) {
+                            if (!hasCurrentCarrierEvidence(child.getEClass().getRepresentative(), active)) return false;
+                        }
+                    }
+                    default -> { return false; }
                 }
             }
-            return false;
+            return true;
         } finally {
             active.remove(node.eClass);
         }
@@ -5144,6 +5299,12 @@ public final class EGraphNode {
         return null;
     }
 
+    static EClassRef certifiedEndpointRestriction(EClassRef relation, boolean domain) {
+        RestrictionCoordinates exact = parserCertifiedRestrictionCoordinates(relation);
+        return exact != null && exact.opcode == (domain ? Opcode.DOMAIN : Opcode.RANGE)
+                ? exact.restrictor : null;
+    }
+
     private static RestrictionCoordinates parserCertifiedRestrictionCoordinates(
             EClassRef invocation) {
         EClassRef canonical = invocation == null ? null : invocation.canonical();
@@ -5725,7 +5886,7 @@ public final class EGraphNode {
         return buildDerivedRelationLattice(owner, Opcode.PLUS, operands);
     }
 
-    private static EClassRef buildDerivedRelationLattice(
+    static EClassRef buildDerivedRelationLattice(
             EGraphNode owner,
             Opcode opcode,
             List<EClassRef> operands) {
@@ -6006,7 +6167,7 @@ public final class EGraphNode {
         }
     }
 
-    private static EGraphNode buildDerivedBinaryRelation(
+    static EGraphNode buildDerivedBinaryRelation(
             EGraphNode owner,
             EGraphNode template,
             Opcode opcode,
@@ -6032,7 +6193,7 @@ public final class EGraphNode {
         return result;
     }
 
-    private static EGraphNode buildDerivedJoin(
+    static EGraphNode buildDerivedJoin(
             EGraphNode owner,
             EGraphNode template,
             EClassRef left,
@@ -6151,7 +6312,7 @@ public final class EGraphNode {
                 "A certified distributive factor disappeared from a branch");
     }
 
-    private static EGraphNode identityInvocationRepresentative(
+    static EGraphNode identityInvocationRepresentative(
             EClassRef invocation) {
         EClassRef canonical = invocation.canonical();
         return canonical.slotMap.equals(identitySlotMap(canonical.eClass))
@@ -6361,7 +6522,7 @@ public final class EGraphNode {
         return true;
     }
 
-    private static EGraphNode buildDerivedPlainProduct(
+    static EGraphNode buildDerivedPlainProduct(
             EGraphNode owner,
             EGraphNode template,
             List<EClassRef> factors,
@@ -6662,9 +6823,9 @@ public final class EGraphNode {
         }
     }
 
-    private static final class DifferenceCoordinates {
-        private final EClassRef left;
-        private final EClassRef right;
+    static final class DifferenceCoordinates {
+        final EClassRef left;
+        final EClassRef right;
         private final EGraphNode template;
 
         private DifferenceCoordinates(
@@ -6722,10 +6883,9 @@ public final class EGraphNode {
     private static boolean isParserCertifiedWithinSignature(
             EGraphNode candidate,
             SigSymbol carrier) {
-        if (candidate == null || carrier == null
-                || !carrier.hasParserSignatureAuthority()) {
-            return false;
-        }
+        if (candidate == null || carrier == null || !carrier.hasParserSignatureAuthority()) return false;
+        if (hasExactRelationArity(candidate, 1) && JoinColumnSupport.supports(candidate, 0, carrier)) return true;
+        if (carrier.isParserVariableSignature() && !hasCurrentCarrierEvidence(candidate)) return false;
         if (candidate.parserSignatureEvidence != null) {
             return candidate.parserSignatureEvidence
                             .isSameParserSignatureAs(carrier)
@@ -6748,7 +6908,7 @@ public final class EGraphNode {
                 && isSetConstant(candidate, "none")) {
             return true;
         }
-        return candidateType != null
+        return candidateType != null && hasSourceTypeBound(candidate)
                 && candidateType.isParserCertifiedRelationSubfamilyOf(carrierType);
     }
 
@@ -6782,7 +6942,7 @@ public final class EGraphNode {
                 && node.parserSignatureEvidence.authenticatesExactType(exact);
     }
 
-    private static boolean isParserAuthenticatedPrimitiveCarrier(
+    static boolean isParserAuthenticatedPrimitiveCarrier(
             EGraphNode node,
             ExactAlloyType exact) {
         return isParserAuthenticatedFullSignature(node)
@@ -7100,7 +7260,7 @@ public final class EGraphNode {
      * identity such as {@code S + S = S} before the certified/live snapshots
      * diverge.
      */
-    private static boolean sameCertifiedContainerInvocation(
+    static boolean sameCertifiedContainerInvocation(
             EClassRef left,
             EClassRef right) {
         if (left.eClass.arena != right.eClass.arena) {

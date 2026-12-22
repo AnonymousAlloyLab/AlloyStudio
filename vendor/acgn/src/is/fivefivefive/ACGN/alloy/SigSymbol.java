@@ -126,6 +126,15 @@ public class SigSymbol extends SetSymbol {
         return parserSignature != null && parserSignature.isVariable != null;
     }
 
+    /** Declaration multiplicities hold at every state for the live signature. */
+    public boolean isParserAtMostOneSignature() {
+        return parserSignature != null && (parserSignature.isOne != null || parserSignature.isLone != null);
+    }
+
+    public boolean isParserNonemptySignature() {
+        return parserSignature != null && (parserSignature.isOne != null || parserSignature.isSome != null);
+    }
+
     public boolean authenticatesExactType(ExactAlloyType exactType) {
         return parserModuleAuthority != null
                 && exactType != null

@@ -220,8 +220,10 @@ public final class EGraphSemanticSoundnessCheck {
             MASGVisitor visitor = new MASGVisitor(new GlobalVariables(), module);
             visitor.visit(model, null);
             DoubleMap<Integer, Multigraph> forest = visitor.getForest();
-            Canonical.Prepared left = Canonical.prepare(forest.get(predicateIds.get(names[0])));
-            Canonical.Prepared right = Canonical.prepare(forest.get(predicateIds.get(names[1])));
+            var roots = Canonical.prepareTogether(forest.get(predicateIds.get(names[0])),
+                    forest.get(predicateIds.get(names[1])));
+            Canonical.Prepared left = roots.left();
+            Canonical.Prepared right = roots.right();
             result.merged.put("canonical", Canonical.distance(left, right) == 0);
             CanonicalAlloyPipeline.Prepared exactLeft = CanonicalAlloyPipeline.prepare(left);
             CanonicalAlloyPipeline.Prepared exactRight = CanonicalAlloyPipeline.prepare(right);

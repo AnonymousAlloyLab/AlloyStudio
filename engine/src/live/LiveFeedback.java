@@ -258,8 +258,7 @@ public final class LiveFeedback {
             costs.put("quantifier", distance.quantifierDistance());
             costs.put("matrix", distance.matrixDistance());
 
-            // Reconstruct actual optimal matrix and quantifier choices, retaining
-            // learner-node pointers. Temporal fallback remains explicitly separate.
+            // Project the selected native replay only after the full pool has been scored.
             LiveTrace.Result reconstructed = LiveTrace.reconstruct(student, oracle, distance);
             JSONArray hints = new JSONArray();
             for (int i = 0; i < reconstructed.temporal.length(); i++) hints.put(reconstructed.temporal.getJSONObject(i));
@@ -340,7 +339,8 @@ public final class LiveFeedback {
         Integer forestId = visitor.getForestId(predicate);
         if (forestId == null) throw new IllegalArgumentException("predicate unavailable");
         Multigraph graph = visitor.getForest().get(forestId);
-        return Canonical.prepare(graph);
+        // Retrieve each root independently. A sibling predicate must never supply learner hints.
+        return Canonical.prepareIndependent(graph);
     }
 
     /** Upstream replay capacities are bounded work refusals, never partial hints. */

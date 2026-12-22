@@ -17,7 +17,7 @@ public final class SeparatePrefixOrbitReplayTest {
     private record Pair(Canonical.Prepared a,Canonical.Prepared b,CanonicalAlloyPipeline.Prepared ca,CanonicalAlloyPipeline.Prepared cb){Pair reverse(){return new Pair(b,a,cb,ca);}}
     private static List<Canonical.Prepared> prepare(String text,String...names)throws Exception {
         var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,text);var v=new MASGVisitor(new GlobalVariables(),Set.of(names),module);v.visit(new ModelUnit(null,module),null);
-        var result=new ArrayList<Canonical.Prepared>();for(var name:names)result.add(Canonical.prepare(v.getForest().get(v.getForestId(name))));return result;
+        var result=new ArrayList<Canonical.Prepared>();for(var name:names)result.add(Canonical.prepareOriginal(v.getForest().get(v.getForestId(name))));return result;
     }
     private static Pair source(String stem,String name)throws Exception {
         var forms=prepare(Files.readString(Path.of(System.getProperty("acgn.test.repoRoot", "."), "classified-data",stem.startsWith("xJnit")?"coursesOld":"classroom_fol","both",stem+".als")),name,name+"c");
@@ -62,10 +62,10 @@ public final class SeparatePrefixOrbitReplayTest {
             bad=copy(report);bad.getJSONObject("fast").getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(0).getJSONObject("receipt").getJSONArray("source").getJSONObject(0).put("admission","foreign owner");invalid(q,bad,"forged source declaration");
             bad=copy(report);bad.getJSONObject("fast").getJSONArray("phases").getJSONObject(0).getJSONObject("receipt").put("cost",13);invalid(q,bad,"cost substitution");
         }
-        var types=new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class};
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,0,2,3}),"nonbijection not an original automorphism");
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{2,1,0,3}),"mixed kind/carrier exchange rejected");
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,1,3,2}),"different typed domains rejected");
+        var types=new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class,boolean.class};
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,0,2,3},false),"nonbijection not an original automorphism");
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{2,1,0,3},false),"mixed kind/carrier exchange rejected");
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,1,3,2},false),"different typed domains rejected");
         var foreign=source("hJWX73Rdw3RziF3uu_inv14","inv14");
         reject(()->orders(original,view(foreign.a),qs),"foreign original certificate ledger");
         var order=new ArrayList<>(qs);order.set(0,original(foreign.a).getMatrixQuantiVars().get(0));

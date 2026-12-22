@@ -52,18 +52,23 @@ public final class FlatGroupedMultiplicityTest {
         }
     }
 
-    private static void rejectUnpaidExchange(String left, String right, List<Integer> forgedOrder, boolean rigid) throws Exception {
+    private static void rejectUnpaidExchange(String left, String right, List<Integer> forgedOrder) throws Exception {
         var pair = separate(left, right);
         var reverse = new NativeOperationComparisonTest.Pair(pair.right(), pair.left(), pair.exactRight(), pair.exactLeft());
         for (var p : List.of(pair, reverse)) {
             var fast = CanonicalRepairTraces.fast(p.left(), p.right());
             var certified = CanonicalRepairTraces.certified(p.exactLeft(), p.exactRight());
-            var comparison = NativeOperationComparison.compare(p.left(), p.right(), fast, certified);
-            check(fast.distance() == (rigid ? 2 : 3) && fast.quantifierDistance() == 1 && fast.matrixDistance() == (rigid ? 1 : 2)
-                    && certified.distance() == 3 && certified.quantifierDistance() == 1 && certified.matrixDistance() == 2, "older paid scope is preserved");
-            check(rigid ? comparison.status() == NativeOperationComparison.Status.UNCHECKABLE
-                    && comparison.reason().equals("MISSING_DECLARATIONSLICE") : comparison.status() == NativeOperationComparison.Status.MATCHED,
-                    "independent native boundary on an unfunded exchange: " + comparison.reason());
+            var f = Canonical.distanceBreakdown(p.left(), p.right());
+            var c = CanonicalAlloyPipeline.distanceEvaluation(p.exactLeft(), p.exactRight());
+            var comparison = NativeOperationComparison.compare(p.left(), p.right(), fast, certified).bindScanCosts(
+                    new int[]{f.distance(), f.temporalDistance(), f.quantifierDistance(), f.matrixDistance()},
+                    new int[]{c.distance(), c.temporalDistance(), c.quantifierDistance(), c.matrixDistance()});
+            check(fast.distance() == 3 && fast.quantifierDistance() == 1 && fast.matrixDistance() == 2
+                    && certified.distance() == 3 && certified.quantifierDistance() == 1 && certified.matrixDistance() == 2,
+                    "a paid edit in another slot cannot exchange the two retained declarations");
+            check(comparison.status() == NativeOperationComparison.Status.MATCHED
+                    && comparison.evidence().getBoolean("scanCostBindingChecked"),
+                    "ordered paid native programs: " + comparison.reason());
             var purchase = new JSONObject().put("sourcePhase", 0).put("targetPhase", 0)
                     .put("sourceOriginalOrdinals", new JSONArray()).put("targetOriginalOrdinals", new JSONArray(forgedOrder));
             for (String arm : List.of("fast", "certified")) {
@@ -75,12 +80,10 @@ public final class FlatGroupedMultiplicityTest {
                 boolean rejected = false;
                 try { trace.replay(program); } catch (IllegalArgumentException expected) { rejected = expected.getMessage().contains("presentation"); }
                 check(rejected, "fixed-choice replay accepted an unfunded exchange: " + arm);
-                if (!rigid) {
-                    var report = comparison.evidence().getJSONObject("diagnostic");
-                    report.getJSONObject(arm).put("selectedPaidDeclarationPresentation", purchase);
-                    check(NativeOperationComparison.compareCaptured(p.left(), p.right(), report).status() == NativeOperationComparison.Status.INVALID_REPLAY,
-                            "endpoint replay accepted an unfunded exchange: " + arm);
-                }
+                var report = comparison.evidence().getJSONObject("diagnostic");
+                report.getJSONObject(arm).put("selectedPaidDeclarationPresentation", purchase);
+                check(NativeOperationComparison.compareCaptured(p.left(), p.right(), report).status() == NativeOperationComparison.Status.INVALID_REPLAY,
+                        "endpoint replay accepted an unfunded exchange: " + arm);
             }
         }
     }
@@ -102,6 +105,43 @@ public final class FlatGroupedMultiplicityTest {
             presentation.put("sourceOriginalOrdinals", new JSONArray(List.of(0, 2, 1)));
             check(NativeOperationComparison.compareCaptured(p.left(), p.right(), forged).status() == NativeOperationComparison.Status.INVALID_REPLAY,
                     "accepted split group in " + arm);
+        }
+    }
+
+    private static void unchangedProduct(String left, String right, int matrix, int barrier, int moved) throws Exception {
+        var pair = separate(left, right);
+        var reverse = new NativeOperationComparisonTest.Pair(pair.right(), pair.left(), pair.exactRight(), pair.exactLeft());
+        for (var p : List.of(pair, reverse)) {
+            var fast = Canonical.distanceBreakdown(p.left(), p.right());
+            var cert = CanonicalAlloyPipeline.distanceEvaluation(p.exactLeft(), p.exactRight());
+            var result = NativeOperationComparisonTest.compare(p).bindScanCosts(
+                    new int[]{fast.distance(), fast.temporalDistance(), fast.quantifierDistance(), fast.matrixDistance()},
+                    new int[]{cert.distance(), cert.temporalDistance(), cert.quantifierDistance(), cert.matrixDistance()});
+            check(result.status() == NativeOperationComparison.Status.MATCHED && fast.distance() == matrix
+                    && fast.matrixDistance() == matrix && cert.distance() == matrix, "same-scope unpaid renaming");
+            for (String arm : List.of("fast", "certified")) {
+                var report = result.evidence().getJSONObject("diagnostic");
+                var receipt = report.getJSONObject(arm).getJSONObject("declarationSlice").getJSONArray("components")
+                        .getJSONObject(arm.equals("fast") ? 0 : 1).getJSONObject("connectingPermutation");
+                var swaps = receipt.getJSONObject("sourcePresentation").getJSONArray("adjacentExchanges");
+                check(swaps.length() == 1 && swaps.getJSONObject(0).getJSONObject("left").getString("cardinality").equals("SET"),
+                        "missing source-issued non-singleton exchange");
+                swaps.getJSONObject(0).getJSONObject("left").put("sourceOccurrence", "foreign");
+                check(NativeOperationComparison.compareCaptured(p.left(), p.right(), report).status() == NativeOperationComparison.Status.INVALID_REPLAY,
+                        "substituted sibling source occurrence: " + arm);
+            }
+            var bindings = p.exactLeft().repairView().phases().get(0).bindings();
+            var ids = bindings.stream().map(q -> Integer.toString(q.coordinate())).toList();
+            int[] forged = java.util.stream.IntStream.range(0, bindings.size()).toArray();
+            forged[barrier] = moved;
+            forged[moved] = barrier;
+            boolean rejected = false;
+            try {
+                is.fivefivefive.CanDis.metric.DeclarationPresentation.evidence(bindings, ids, forged, true);
+            } catch (IllegalArgumentException expected) {
+                rejected = expected.getMessage().contains("Unproved prefix exchange");
+            }
+            check(rejected, "a zero-charge sibling exchange crossed the rigid quantifier");
         }
     }
 
@@ -147,12 +187,15 @@ public final class FlatGroupedMultiplicityTest {
         verify("all disj x,z: set A, y: set A | (x.r=y) and z.r=x", "all x: one A, y: set A | x.r=y", 2, 11, false);
         rejectSplitGroup(allOne, reversed);
         rejectUnpaidExchange("all disj x,z:lone A, y:one A | x.r=y and z.r=x",
-                "all disj x,z:lone A, y:set A | z.r=y and x.r=z", List.of(1, 0, 2), false);
+                "all disj x,z:lone A, y:set A | z.r=y and x.r=z", List.of(1, 0, 2));
         rejectUnpaidExchange("one y:A | all x:set A,z:set A | x.r=y and z.r=x",
-                "lone y:A | all x:set A,z:set A | z.r=y and x.r=z", List.of(0, 2, 1), true);
+                "lone y:A | all x:set A,z:set A | z.r=y and x.r=z", List.of(0, 2, 1));
         String nested = "all x:set A,y:set A | lone z:A | all w:one A | x.r=y and w.s=z";
         String edit = nested.replace("w:one", "w:set");
-        rejectUnpaidExchange(nested, edit.replace("x.r=y", "y.r=x"), List.of(1, 0, 2, 3), true);
+        rejectUnpaidExchange(nested, edit.replace("x.r=y", "y.r=x"), List.of(1, 0, 2, 3));
+        unchangedProduct("one y:A | all x:set A,z:set A | x.r=y and z.r=x",
+                "one y:A | all x:set A,z:set A | z.r=y and x.r=z", 0, 0, 1);
+        unchangedProduct(nested.replace("x.r=y", "y.r=x"), nested.replace("x.r=y", "x.s=y"), 1, 2, 0);
         verify(nested, edit, 1, 0, false);
         verify(allOne, nonunit.replace("disj x,z", "x,z"), 2, 2, false);
         verify(allOne, nonunit.replace("z.r=x", "x.r=z"), 1, 1, false);

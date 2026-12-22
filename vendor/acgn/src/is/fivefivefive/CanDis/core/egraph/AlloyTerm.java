@@ -9,6 +9,9 @@ import java.util.Objects;
 
 /** Immutable, parser-independent representation of a raw Alloy AST term. */
 public final class AlloyTerm implements Comparable<AlloyTerm> {
+    // Occurrence authority, like binding, is excluded from structural keys and distances.
+    private final boolean currentUniverseMembership;
+    private final Object parserSession;
     private final String head;
     private final String atom;
     private final String slotType;
@@ -29,6 +32,14 @@ public final class AlloyTerm implements Comparable<AlloyTerm> {
     private AlloyTerm(String head, String atom, List<AlloyTerm> children, String slotType,
             ResolvedBindingOrigins.Slot binding,
             List<ResolvedBindingOrigins.Slot> declaration) {
+        this(head, atom, children, slotType, binding, declaration, false, null);
+    }
+
+    private AlloyTerm(String head, String atom, List<AlloyTerm> children, String slotType,
+            ResolvedBindingOrigins.Slot binding, List<ResolvedBindingOrigins.Slot> declaration,
+            boolean currentUniverseMembership, Object parserSession) {
+        this.parserSession = parserSession;
+        this.currentUniverseMembership = currentUniverseMembership;
         this.binding = binding;
         this.declaration = declaration;
         this.head = Objects.requireNonNull(head, "head");
@@ -77,6 +88,25 @@ public final class AlloyTerm implements Comparable<AlloyTerm> {
     public static AlloyTerm parsedDeclaration(
             is.fivefivefive.CanDis.adapter.AlloyAstTermAdapter.ParsedDeclaration original) {
         return new AlloyTerm(original.head(), "", original.children(), "", null, original.slots());
+    }
+
+    public static AlloyTerm parsed(is.fivefivefive.CanDis.adapter.AlloyAstTermAdapter.ParsedTerm original) {
+        AlloyTerm term = original.term();
+        if (!original.currentMembership()) return term.inSession(original.session());
+        return new AlloyTerm(term.head, term.atom, term.children, term.slotType, term.binding, term.declaration,
+                true, original.session());
+    }
+
+    Object parserSession() { return parserSession; }
+
+    boolean currentUniverseMembership(Object session) {
+        return currentUniverseMembership && session != null && parserSession == session;
+    }
+
+    /** A rewrite can carry its root session forward; it cannot reissue a foreign membership. */
+    AlloyTerm inSession(Object session) {
+        if (parserSession == session) return this;
+        return new AlloyTerm(head, atom, children, slotType, binding, declaration, false, session);
     }
 
     ResolvedBindingOrigins.Slot binding() { return binding; }
@@ -137,7 +167,7 @@ public final class AlloyTerm implements Comparable<AlloyTerm> {
     /** Only trusted source-preserving rewrites may transport a declaration. */
     AlloyTerm rewrittenChildren(List<AlloyTerm> replacement) {
         if (children.equals(replacement)) return this;
-        return new AlloyTerm(head, atom, replacement, slotType, binding, declaration);
+        return new AlloyTerm(head, atom, replacement, slotType, binding, declaration, currentUniverseMembership, parserSession);
     }
 
     @Override

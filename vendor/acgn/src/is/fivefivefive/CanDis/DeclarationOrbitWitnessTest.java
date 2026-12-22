@@ -6,6 +6,11 @@ import is.fivefivefive.ACGN.util.GlobalVariables;
 import is.fivefivefive.ACGN.visitor.MASGVisitor;
 import is.fivefivefive.CanDis.core.CanonicalDistance;
 import is.fivefivefive.CanDis.core.NormalForm;
+import is.fivefivefive.CanDis.core.QuantiVar;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.json.JSONObject;
 import parser.ast.nodes.ModelUnit;
 
@@ -45,7 +50,7 @@ public final class DeclarationOrbitWitnessTest {
     private record Endpoint(Canonical.Prepared fast, CanonicalAlloyPipeline.Prepared certified) {}
 
     private static Endpoint prepare(MASGVisitor visitor, String predicate) {
-        var fast = Canonical.prepare(visitor.getForest().get(visitor.getForestId(predicate)));
+        var fast = Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId(predicate)));
         return new Endpoint(fast, CanonicalAlloyPipeline.prepare(fast));
     }
 
@@ -148,19 +153,33 @@ public final class DeclarationOrbitWitnessTest {
         return field.get(owner);
     }
 
+    private static boolean admitsSplitPrior(NormalForm left, NormalForm right)
+            throws ReflectiveOperationException {
+        var admits = CanonicalDistance.class.getDeclaredMethod("hasSplitTargetPrior",NormalForm.class,NormalForm.class);
+        admits.setAccessible(true);
+        return (boolean)admits.invoke(null,left,right);
+    }
+
+    private static NormalForm originalForm(Endpoint endpoint) throws ReflectiveOperationException {
+        return ((CanonicalDistance.Prepared)field(endpoint.fast(),"delegate")).comparisonForms().get(0);
+    }
+
+    private static String universalName(NormalForm form, String originalName) {
+        return form.getMatrixQuantiVars().stream().filter(q -> q.getOriginalName().equals(originalName)
+                && q.getQuantifier() == QuantiVar.Quantifier.ALL).findFirst().orElseThrow().getName();
+    }
+
     // Inspect the prior independently of the final paid path, which can
     // legitimately choose a lower matrix cost with charged declaration edits.
     private static void originalPrior(Endpoint source, Endpoint target, int cost, int matches,
-            String competingTarget, int competingCost)
+            String competingSource, String competingTarget, int competingCost)
             throws ReflectiveOperationException {
         var a = (CanonicalDistance.Prepared)field(source.fast(),"delegate");
         var b = (CanonicalDistance.Prepared)field(target.fast(),"delegate");
         var left = a.comparisonForms().get(0);
         var right = b.comparisonForms().get(0);
         var owner = CanonicalDistance.class;
-        var admits = owner.getDeclaredMethod("hasSplitTargetPrior",NormalForm.class,NormalForm.class);
-        admits.setAccessible(true);
-        check((boolean)admits.invoke(null,left,right),"A genuine split target from the prepared original source");
+        check(admitsSplitPrior(left,right),"A genuine split target from the prepared original source");
         var leftMeta = field(a,"metadata");
         var rightMeta = field(b,"metadata");
         var resultType = Class.forName(owner.getName()+"$BestMapping");
@@ -173,16 +192,13 @@ public final class DeclarationOrbitWitnessTest {
         int actual = (int)prior.invoke(null,left,right,java.util.Map.of(),leftMeta,rightMeta,result,true);
         check(actual == cost && ((java.util.Map<?,?>)field(result,"mapping")).size() == matches,
                 "Rank the original residual matches before their matrix cost and target block order");
-        var from = new java.util.HashMap<String,String>();
-        var to = new java.util.HashMap<String,String>();
-        left.getMatrixQuantiVars().forEach(q -> from.put(q.getOriginalName(),q.getName()));
-        right.getMatrixQuantiVars().forEach(q -> to.put(q.getOriginalName(),q.getName()));
-        var alternative = java.util.Map.of(from.get("a"),to.get(competingTarget));
+        var from = left.getMatrixQuantiVars().stream().map(QuantiVar::getName).collect(Collectors.toSet());
+        var to = right.getMatrixQuantiVars().stream().map(QuantiVar::getName).collect(Collectors.toSet());
+        var alternative = java.util.Map.of(universalName(left,competingSource),universalName(right,competingTarget));
         var fixed = owner.getDeclaredMethod("matrixDistance",NormalForm.class,NormalForm.class,
                 java.util.Map.class,java.util.Set.class,java.util.Set.class,leftMeta.getClass(),rightMeta.getClass());
         fixed.setAccessible(true);
-        int other = (int)fixed.invoke(null,left,right,alternative,java.util.Set.copyOf(from.values()),
-                java.util.Set.copyOf(to.values()),leftMeta,rightMeta);
+        int other = (int)fixed.invoke(null,left,right,alternative,from,to,leftMeta,rightMeta);
         check(other == competingCost,"Retain the independently scored competing one-link path");
     }
 
@@ -199,11 +215,42 @@ public final class DeclarationOrbitWitnessTest {
         visitor.visit(new ModelUnit(null,module),null);
         var source = prepare(visitor,"source");
         // Block zero keeps two links at cost 17. Block two costs 11 but keeps only one.
-        originalPrior(source,prepare(visitor,"wider"),17,2,"z",11);
+        originalPrior(source,prepare(visitor,"wider"),17,2,"a","z",11);
         // One link in either block. Block two costs 6 against block zero's 12.
-        originalPrior(source,prepare(visitor,"later"),6,1,"p",12);
+        originalPrior(source,prepare(visitor,"later"),6,1,"a","p",12);
         bothDirections(visitor,"source","wider",12);
         bothDirections(visitor,"source","later",6);
+    }
+
+    private static Endpoint productionLinePredicate(String model) throws Exception {
+        var module = CompUtil.parseEverything_fromString(A4Reporter.NOP,model);
+        var visitor = new MASGVisitor(new GlobalVariables(),Set.of("inv2"),module);
+        visitor.visit(new ModelUnit(null,module),null);
+        return prepare(visitor,"inv2");
+    }
+
+    private static void localTargetBlockOrder() throws Exception {
+        var directory = Path.of("classified-data","productionLineNew");
+        var source = productionLinePredicate(Files.readString(directory.resolve("under/77h4WNXbxMPhHMYpX_inv2.als")));
+        var target = productionLinePredicate(Files.readString(directory.resolve("correct/cgyZ26b8eDPPuTGrk_inv2.als")));
+        // Both w-to-w and ws-to-ws preserve one original binder and cost 15 in the
+        // matrix. Only ws-to-ws belongs to the earliest attaining target block.
+        originalPrior(source,target,15,1,"w","w",15);
+        check(!originalForm(target).getLocalQuantiVars().isEmpty(),"Actual target includes a counting local");
+        declarationMoves(source,target,18,"delete/0/null","keep/1/0","insert/null/1","insert/null/2");
+        declarationMoves(target,source,18,"insert/null/0","keep/0/1","delete/1/null","delete/2/null");
+
+        var local = originalForm(productionLinePredicate("""
+                sig Workstation { workers: set Worker }
+                sig Worker {}
+                pred inv2 { all ws:Workstation,w:Worker |
+                    no ws.workers or (one z:Workstation | z!=ws and w in z.workers) }
+                """));
+        check(local.getMatrixQuantiVars().size() == 2 && local.getMatrixQuantiVars().stream()
+                        .allMatch(q -> q.getQuantifier() == QuantiVar.Quantifier.ALL)
+                        && !local.getLocalQuantiVars().isEmpty(),"One universal prefix block and lexical counting binder");
+        check(!admitsSplitPrior(local,originalForm(target)),"A source with a lexical local retains ordinary search");
+        check(!admitsSplitPrior(originalForm(source),local),"A target local alone cannot create a second matrix block");
     }
 
     public static void main(String[] args) throws Exception {
@@ -218,6 +265,7 @@ public final class DeclarationOrbitWitnessTest {
         originalCoordinateOrder(visitor);
         singleSourceBlock(visitor);
         scopeQualityControls();
-        System.out.println("DeclarationOrbitWitnessTest: twenty-four native ordered action programs matched");
+        localTargetBlockOrder();
+        System.out.println("DeclarationOrbitWitnessTest: twenty-six native ordered action programs matched");
     }
 }

@@ -1,6 +1,7 @@
 package is.fivefivefive.CanDis.adapter;
 
 import parser.ast.nodes.ResolvedBindingOrigins;
+import parser.ast.nodes.ResolvedCallOrigins;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +46,23 @@ public final class AlloyAstTermAdapter {
         public List<ResolvedBindingOrigins.Slot> slots() { return slots; }
     }
 
+    /** Binds a conversion root or an admitted membership to its source parser session. */
+    public static final class ParsedTerm {
+        private final AlloyTerm term;
+        private final Object session;
+        private final boolean currentMembership;
+
+        private ParsedTerm(AlloyTerm term, Node source, boolean currentMembership) {
+            this.term = term;
+            this.session = ResolvedCallOrigins.sessionIdentity(source);
+            this.currentMembership = currentMembership;
+        }
+
+        public AlloyTerm term() { return term; }
+        public Object session() { return session; }
+        public boolean currentMembership() { return currentMembership; }
+    }
+
     private AlloyAstTermAdapter() {
     }
 
@@ -58,14 +76,15 @@ public final class AlloyAstTermAdapter {
             List<ParamDecl> parameters = predicate.getParamList();
             if (parameters != null) {
                 for (ParamDecl parameter : parameters) {
-                    children.add(fromAst(parameter, typedSlots));
+                    children.add(convert(parameter, typedSlots));
                 }
             }
             if (predicate.getBody() != null) {
-                children.add(fromAst(predicate.getBody(), typedSlots));
+                children.add(convert(predicate.getBody(), typedSlots));
             }
         }
-        return AlloyTerm.node("PREDICATE", children);
+        AlloyTerm term = AlloyTerm.node("PREDICATE", children);
+        return predicate == null ? term : AlloyTerm.parsed(new ParsedTerm(term, predicate, false));
     }
 
     public static AlloyTerm fromAst(Node node) {
@@ -73,6 +92,11 @@ public final class AlloyAstTermAdapter {
     }
 
     public static AlloyTerm fromAst(Node node, boolean typedSlots) {
+        AlloyTerm term = convert(node, typedSlots);
+        return node == null ? term : AlloyTerm.parsed(new ParsedTerm(term, node, false));
+    }
+
+    private static AlloyTerm convert(Node node, boolean typedSlots) {
         node = AlloyUtil.unwrapAst(node);
         if (node == null) {
             return AlloyTerm.atom("NULL", "");
@@ -82,11 +106,11 @@ public final class AlloyAstTermAdapter {
             List<AlloyTerm> children = new ArrayList<>();
             if (declaration.getVariables() != null) {
                 for (Node variable : declaration.getVariables()) {
-                    children.add(fromAst(variable, typedSlots));
+                    children.add(convert(variable, typedSlots));
                 }
             }
             if (declaration.getExpr() != null) {
-                children.add(fromAst(declaration.getExpr(), typedSlots));
+                children.add(convert(declaration.getExpr(), typedSlots));
             }
             return AlloyTerm.parsedDeclaration(new ParsedDeclaration(declaration, children));
         }
@@ -95,7 +119,7 @@ public final class AlloyAstTermAdapter {
         if (astChildren != null) {
             for (Node child : astChildren) {
                 if (child != null) {
-                    children.add(fromAst(child, typedSlots));
+                    children.add(convert(child, typedSlots));
                 }
             }
         }
@@ -124,7 +148,12 @@ public final class AlloyAstTermAdapter {
             return AlloyTerm.atom("CONST", ((ConstExpr) node).getValue());
         }
         if (node instanceof BinaryFormula) {
-            return AlloyTerm.node("BF/" + enumName(((BinaryFormula) node).getOp()), children);
+            BinaryFormula formula = (BinaryFormula) node;
+            String head = "BF/" + enumName(formula.getOp());
+            if (ResolvedBindingOrigins.currentUniverseMembership(formula)) {
+                return AlloyTerm.parsed(new ParsedTerm(AlloyTerm.node(head, children), formula, true));
+            }
+            return AlloyTerm.node(head, children);
         }
         if (node instanceof BinaryExpr) {
             return AlloyTerm.node("BE/" + enumName(((BinaryExpr) node).getOp()), children);

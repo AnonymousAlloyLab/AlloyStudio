@@ -28,10 +28,37 @@ final class FastGroupedDeclarationOrbit {
     }
 
     static List<int[]> orders(NormalForm source,NormalForm comparison,List<QuantiVar> order) {
-        var result=new ArrayList<int[]>();result.add(identity(order.size()));
         if(order.size()>MAX_BINDINGS
                 || !FastPaidDeclarationAlignment.supportsPrefixScope(source)
-                || !FastPaidDeclarationAlignment.supportsPrefixScope(comparison)) return List.copyOf(result);
+                || !FastPaidDeclarationAlignment.supportsPrefixScope(comparison)) return List.of(identity(order.size()));
+        return orders(source, comparison, order, List.of());
+    }
+
+    static List<int[]> fixedParameterPrefixOrders(NormalForm source, NormalForm comparison, List<QuantiVar> order) {
+        if (order.size() > MAX_BINDINGS || source.getParams().isEmpty()
+                || !FixedParameterContext.independentParameters(source) || !FixedParameterContext.independentParameters(comparison)
+                || !source.matrixDeclarationsMatchSource() || !comparison.matrixDeclarationsMatchSource()
+                || !FastPaidDeclarationAlignment.declaredReadsMatchSource(source, true)
+                || !FastPaidDeclarationAlignment.declaredReadsMatchSource(comparison, true))
+            return List.of(identity(order.size()));
+        // Use the original checked prefix descriptor. Parameter ordinals are outside its permutation.
+        return orders(source, comparison, order, Collections.nCopies(order.size(), 0));
+    }
+
+    static List<int[]> dependentOrders(NormalForm source, NormalForm comparison, List<QuantiVar> order, boolean projectedCarriers) {
+        if (projectedCarriers && FastPaidDeclarationAlignment.hasMixedRun(source)
+                && GuardedCarrierPermutation.projectsIssuedGuards(source, comparison)) {
+            var projected = java.util.Collections.nCopies(order.size(), 0);
+            return orders(source, comparison, order, projected);
+        }
+        var blocks = SourceDependencyScope.dependencyBlocks(source, order);
+        if (blocks.isEmpty() || !blocks.equals(SourceDependencyScope.dependencyBlocks(comparison, order)))
+            return List.of(identity(order.size()));
+        return orders(source, comparison, order, blocks);
+    }
+
+    private static List<int[]> orders(NormalForm source, NormalForm comparison, List<QuantiVar> order, List<Integer> blocks) {
+        var result=new ArrayList<int[]>();result.add(identity(order.size()));
         require(source.getCertificationMatrixEGraph()==comparison.getCertificationMatrixEGraph(),"Foreign grouped source ledger");
         var original=source.getMatrixQuantiVars();var current=comparison.getMatrixQuantiVars();
         require(original.size()==current.size()&&order.size()==original.size(),"Grouped occurrence coverage");
@@ -44,11 +71,12 @@ final class FastGroupedDeclarationOrbit {
         for(var q:order)require(indices.containsKey(q)&&seen.add(q),"Foreign grouped order binding");
         var candidates=new ArrayList<int[]>();
         for(int i=0;i<order.size();i++)for(int j=i+1;j<order.size();j++)
-            if(sameBlock(order,i,j)&&samePayload(order.get(i),order.get(j))) {
+            if ((blocks.isEmpty() || blocks.get(i).equals(blocks.get(j))) && sameBlock(order,i,j) && samePayload(order.get(i),order.get(j))) {
                 var p=identity(order.size());p[i]=j;p[j]=i;candidates.add(p);
             }
         if(candidates.isEmpty())return List.copyOf(result);
-        var evidence=FastPrefixSource.checkedPlan(source,comparison);
+        var evidence=!blocks.isEmpty() ? TheoryAlloyAdapter.prefixBinderPlan(source)
+                : FastPrefixSource.checkedPlan(source,comparison);
         // supports() checks retained local owners against the original source.
         // This certified outer permutation transports references, not local slots.
         var descriptor=evidence.descriptor();
@@ -107,8 +135,10 @@ final class FastGroupedDeclarationOrbit {
         return List.copyOf(result);
     }
 
-    static void requireOrder(NormalForm source,NormalForm comparison,List<QuantiVar> order,int[] p) {
-        require(orders(source,comparison,order).stream().anyMatch(q->Arrays.equals(p,q)),"Unadmitted grouped permutation");
+    static void requireOrder(NormalForm source,NormalForm comparison,List<QuantiVar> order,int[] p,boolean projectedCarriers) {
+        require(orders(source,comparison,order).stream().anyMatch(q->Arrays.equals(p,q))
+                || dependentOrders(source,comparison,order,projectedCarriers).stream().anyMatch(q->Arrays.equals(p,q)),
+                "Unadmitted grouped permutation");
     }
     static List<int[]> quotientSources(List<QuantiVar> a,List<QuantiVar> b,
             Map<String,String> links,Map<String,String> paid,List<int[]> left,List<int[]> right) {

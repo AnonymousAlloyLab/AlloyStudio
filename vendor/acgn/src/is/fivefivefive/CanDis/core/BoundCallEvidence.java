@@ -11,15 +11,27 @@ public final class BoundCallEvidence {
     private final Map<String,QuantiVar> bindings=new HashMap<>();
     private final ExactAlloyType module;
     private final boolean eligible;
+    private final boolean replay;
 
-    private BoundCallEvidence(NormalForm form) {
+    private BoundCallEvidence(NormalForm form, boolean replay) {
+        this.replay = replay;
         var qs=form.getMatrixQuantiVars();
-        module=qs.isEmpty()?null:qs.get(0).getExactAlloyType();
+        var parameters = form.getParams();
+        module = !qs.isEmpty() ? qs.get(0).getExactAlloyType() : replay && !parameters.isEmpty()
+                ? parameters.get(0).getExactAlloyType() : null;
         boolean valid=form.isFrozenForCertification() && form.getCertificationMatrixEGraph()!=null
                 && module!=null && module.hasParserAuthenticatedAncestry()
                 && form.getTemporalOp()==NormalForm.TemporalOp.NONE && form.getTemporalChildren().isEmpty()
-                && form.getParams().isEmpty() && form.getInheritedQuantiVars().isEmpty()
+                && (parameters.isEmpty() || replay) && form.getInheritedQuantiVars().isEmpty()
                 && form.getPhaseLocalBindingImports().isEmpty() && form.getLocalQuantiVars().isEmpty();
+        if (valid && !parameters.isEmpty()) {
+            valid = form.matrixDeclarationsMatchSource() && FastPaidDeclarationAlignment.declaredReadsMatchSource(form, true);
+            for (int i = 0; i < parameters.size(); i++) {
+                var q = parameters.get(i);
+                valid &= form.authenticFixedParameter(q, i) && q.getExactAlloyType().sharesParserModuleAuthorityWith(module)
+                        && bindings.putIfAbsent(q.getName(), q) == null;
+            }
+        }
         for(var q:qs) {
             valid &= q.isFrozenForCertification() && !q.getBindingPath().isEmpty()
                     && q.getExactAlloyType()!=null && q.getExactAlloyType().hasParserAuthenticatedAncestry()
@@ -43,12 +55,17 @@ public final class BoundCallEvidence {
         }
     }
 
-    public static BoundCallEvidence from(NormalForm form){return new BoundCallEvidence(form);}
+    public static BoundCallEvidence from(NormalForm form){return new BoundCallEvidence(form, false);}
+
+    /** On an already selected path, also authenticate positional parameters and binary relational union operands. */
+    public static BoundCallEvidence forReplay(NormalForm form) { return new BoundCallEvidence(form, true); }
 
     public boolean admits(EGraphNode node) {
         if(!eligible || node==null || node.getOpcode()!=EGraphNode.Opcode.CALL)return false;
         var original=originals.get(node.getSourceOccurrenceLineage());
-        return original!=null && shape(original) && shape(node) && same(original,node,new int[]{512},0);
+        return original!=null && shape(original) && shape(node) && (replay
+                ? original.sharesCallSourceAnchorWith(node) && same(original,node,new int[]{512},0,false,true)
+                : same(original,node,new int[]{512},0));
     }
 
     private boolean typed(EGraphNode n,boolean argument) {
@@ -88,6 +105,10 @@ public final class BoundCallEvidence {
             }
             case GLOBALBINDING -> n.getChildren().isEmpty() && n.getAlphaName()==null
                     && n.getSourceName()!=null && !n.getSourceName().isBlank();
+            case PLUS -> replay && n.getExactAlloyType().kind()==ExactAlloyType.Kind.RELATION
+                    && n.isOrderInsensitive() && n.getChildren().size()==2
+                    && argument(n.getChildren().get(0),budget,depth+1)
+                    && argument(n.getChildren().get(1),budget,depth+1);
             case JOIN,MINUS -> n.getChildren().size()==2 && !n.isOrderInsensitive()
                     && argument(n.getChildren().get(0),budget,depth+1)
                     && argument(n.getChildren().get(1),budget,depth+1);

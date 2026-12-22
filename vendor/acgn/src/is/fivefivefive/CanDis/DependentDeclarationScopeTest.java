@@ -14,7 +14,7 @@ import static is.fivefivefive.CanDis.NativeOperationComparisonTest.checkedMixedA
 
 /** Exercises the original-owner path against cheaper and tied gapped alignments. */
 public final class DependentDeclarationScopeTest {
-    private enum Path { POSITIONAL, TIED, CHEAPER_GAPS, OVER_BUDGET, UNSUPPORTED_SCOPE }
+    private enum Path { POSITIONAL, TIED, CHEAPER_GAPS, COSCOPED }
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -63,10 +63,11 @@ public final class DependentDeclarationScopeTest {
                 checkRotation(p, result, p == forward, 4);
                 continue;
             }
-            if (!admitted) {
-                String reason = path == Path.OVER_BUDGET ? "BINDER_BUDGET" : "MIXED_MULTIPLICITY_ORDER_UNSUPPORTED";
-                check(result.status() == NativeOperationComparison.Status.UNCHECKABLE
-                        && result.reason().equals(reason), left + " / " + right + " expected " + reason + ", got " + result.reason());
+            if (path == Path.COSCOPED) {
+                checkedMixedActions(p, result);
+                var report = result.evidence().getJSONObject("diagnostic");
+                for (String arm : List.of("fast", "certified"))
+                    check(report.getJSONObject(arm).has("coScopedDeclarationDomains"), "Missing original domains");
                 continue;
             }
             var fast = Canonical.distanceBreakdown(p.left(), p.right());
@@ -197,7 +198,128 @@ public final class DependentDeclarationScopeTest {
         }
     }
 
+    private static void coScopedGuardTransport() throws Exception {
+        var pair = NativeOperationComparisonTest.pair("sig A { r,s:set A } "
+                + "pred p { all x:set A, y:set A, z:set x.r, w:lone y.s | x.r=y and z.s=w } "
+                + "pred q { all x:lone A, y:lone A, z:lone y.r, w:lone x.s | x.r=y and z.s=w }", "p", "q");
+        var reverse = new Pair(pair.right(), pair.left(), pair.exactRight(), pair.exactLeft());
+        for (var direction : List.of(pair, reverse)) {
+            var result = NativeOperationComparisonTest.compare(direction);
+            // Three changed multiplicities and two redirected reads of earlier owners.
+            int[] expected = {5, 0, 3, 2};
+            var checked = result.bindScanCosts(expected, expected);
+            checkedMixedActions(direction, checked);
+            var evidence = checked.evidence();
+            check(evidence.getJSONArray("guardedCarrierMatrixActions").length() == 4,
+                    "Expected the two original range guards on each endpoint");
+            for (String arm : List.of("fast", "certified")) {
+                var report = evidence.getJSONObject("diagnostic");
+                var old = report.getJSONObject(arm).getJSONObject("coScopedDeclarationDomains")
+                        .getJSONArray("target").getJSONObject(2).getJSONArray("ownerOrdinals");
+                int original = old.getInt(0);
+                old.put(0, 1 - original);
+                check(NativeOperationComparison.compareCaptured(direction.left(), direction.right(), report).status()
+                        == NativeOperationComparison.Status.INVALID_REPLAY, arm + " accepted a substituted domain owner");
+                old.put(0, original);
+                var presentation = report.getJSONObject(arm).getJSONObject("selectedPaidDeclarationPresentation");
+                var target = presentation.getJSONArray("targetOriginalOrdinals");
+                int first = target.getInt(0);
+                target.put(0, target.getInt(1)).put(1, first);
+                check(NativeOperationComparison.compareCaptured(direction.left(), direction.right(), report).status()
+                        == NativeOperationComparison.Status.INVALID_REPLAY, arm + " accepted an unexecuted tuple presentation");
+                target.put(1, target.get(0)).put(0, first);
+            }
+        }
+    }
+
+    private static void fixedCoScopedParameters() throws Exception {
+        String body = " | x.r=y and u.s=x and z.s=w and v.r=y } ";
+        var pair = NativeOperationComparisonTest.pair("sig A { r,s:set A } "
+                + "pred p[u:A,v:A] { all x:one A,y:set x.r,z:lone x.r,w:one x.s" + body
+                + "pred q[u:A,v:A] { all x:set A,y:lone x.r,z:one x.r,w:one x.s" + body, "p", "q");
+        var reverse = new Pair(pair.right(), pair.left(), pair.exactRight(), pair.exactLeft());
+        for (var direction : List.of(pair, reverse)) {
+            var result = NativeOperationComparisonTest.compare(direction);
+            int[] expected = {9, 0, 0, 9};
+            var actions = checkedMixedActions(direction, result.bindScanCosts(expected, expected));
+            for (int i = 0; i < 2; i++) {
+                var action = actions.getJSONObject(i);
+                check(action.getString("role").equals("parameter") && action.getString("kind").equals("keep")
+                        && action.getInt("source") == i && action.getInt("target") == i && action.getInt("cost") == 0,
+                        "Positional parameter actions must precede the original quantified declaration program");
+            }
+            for (String arm : List.of("fast", "certified")) {
+                var nativeTrace = arm.equals("fast") ? CanonicalRepairTraces.fast(direction.left(), direction.right())
+                        : CanonicalRepairTraces.certified(direction.exactLeft(), direction.exactRight());
+                var wire = nativeTrace.json();
+                var program = arm.equals("fast") ? wire.getJSONObject("nativeParameterProgram")
+                        : wire.getJSONArray("nativeDeclarationPrograms").getJSONObject(0);
+                var source = program.getJSONArray("source");
+                source.put(0, source.getJSONObject(1));
+                try {
+                    nativeTrace.replay(wire);
+                    throw new AssertionError(arm + " replay accepted a different parameter with the same tuple");
+                } catch (RuntimeException expectedFailure) {
+                    // The two equal-type parameters have distinct source-issued occurrences.
+                }
+                var report = result.evidence().getJSONObject("diagnostic");
+                var selected = report.getJSONObject(arm);
+                program = arm.equals("fast") ? selected.getJSONObject("nativeParameterProgram")
+                        : selected.getJSONArray("nativeDeclarationPrograms").getJSONObject(0);
+                program.getJSONArray("operations").getJSONObject(0).put("rightIndex", 1);
+                check(NativeOperationComparison.compareCaptured(direction.left(), direction.right(), report).status()
+                        == NativeOperationComparison.Status.INVALID_REPLAY, arm + " accepted a reassigned parameter");
+            }
+        }
+    }
+
+    private static void independentNonSingletonRenaming() throws Exception {
+        for (String card : List.of("lone", "some", "set")) {
+            String prefix = " x:" + card + " A, y:" + card + " A";
+            var pair = NativeOperationComparisonTest.pair("sig A { r,s:set A } "
+                    + "pred p { all" + prefix + " | x in y.r and x in y.s } "
+                    + "pred q { all" + prefix + " | y in x.r and y in x.s }", "p", "q");
+            zeroCostRenaming(pair, List.of(1, 0));
+        }
+        // A three-cycle under an existential checks the direction of owner transport.
+        var cycle = NativeOperationComparisonTest.pair("sig A { r,s:set A } "
+                + "pred p { some x:set A,y:set A,z:set A | y.r=x and z.s=y } "
+                + "pred q { some x:set A,y:set A,z:set A | z.r=y and x.s=z }", "p", "q");
+        zeroCostRenaming(cycle, List.of(1, 2, 0));
+    }
+
+    private static void zeroCostRenaming(Pair pair, List<Integer> targetOrder) {
+        var reverse = new Pair(pair.right(), pair.left(), pair.exactRight(), pair.exactLeft());
+        var original = IntStream.range(0, targetOrder.size()).boxed().toList();
+        var inverse = original.stream().map(targetOrder::indexOf).toList();
+        for (var direction : List.of(pair, reverse)) {
+            var result = NativeOperationComparisonTest.compare(direction);
+            int[] zero = {0, 0, 0, 0};
+            var actions = checkedMixedActions(direction, result.bindScanCosts(zero, zero));
+            var expected = direction == pair ? targetOrder : inverse;
+            var permutation = actions.getJSONObject(0);
+            check(permutation.getJSONArray("source").toList().equals(original)
+                    && permutation.getJSONArray("target").toList().equals(expected), "Wrong source binder renaming");
+            for (int i = 0; i < original.size(); i++) {
+                var keep = actions.getJSONObject(i + 1);
+                check(keep.getString("kind").equals("keep") && keep.getInt("cost") == 0
+                        && keep.getInt("source") == i && keep.getInt("target") == expected.get(i),
+                        "Renamed variables must be linked to their native declaration keeps");
+            }
+            for (String arm : List.of("fast", "certified")) {
+                var report = result.evidence().getJSONObject("diagnostic");
+                report.getJSONObject(arm).getJSONObject("selectedPaidDeclarationPresentation")
+                        .put("targetOriginalOrdinals", new JSONArray(original));
+                check(NativeOperationComparison.compareCaptured(direction.left(), direction.right(), report).status()
+                        == NativeOperationComparison.Status.INVALID_REPLAY, arm + " accepted a substituted identity order");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        coScopedGuardTransport();
+        fixedCoScopedParameters();
+        independentNonSingletonRenaming();
         checkPair("OOSL", "OOSL", Path.POSITIONAL);
         checkPair("OOOS", "SSSO", Path.TIED);
         checkPair("OOOOO", "SLSLS", Path.POSITIONAL);
@@ -206,9 +328,9 @@ public final class DependentDeclarationScopeTest {
         checkPair("OOOOOOO", "SSSSSSS", Path.POSITIONAL);
         checkPair("OSOSOSOS", "LMLMLMLM", Path.POSITIONAL, "A", "@0.r", "@0.s", "@1.r",
                 "@1.s", "@2.r", "@2.s", "(@3 + @4)");
-        checkPair("SLSLSLS", "SLSLSLL", Path.OVER_BUDGET, "A", "@0.r", "@0.r", "@1.s",
+        checkPair("SLSLSLS", "SLSLSLL", Path.COSCOPED, "A", "@0.r", "@0.r", "@1.s",
                 "@2.s", "@3.r", "@4.r");
-        checkPair("OSLOSLO", "SLOSLOS", Path.OVER_BUDGET);
+        checkPair("OSLOSLO", "SLOSLOS", Path.COSCOPED);
         String chain = "all a:one A, b:set a.r, c:lone b.r, d:set c.r, e:lone d.r, f:set e.r, g:one f.r | ";
         String uses = " and some b and some c and some d and some e and some f }";
         checkPredicates("OSLSLSO", "OSLSLSS", Path.POSITIONAL,
@@ -225,15 +347,15 @@ public final class DependentDeclarationScopeTest {
         checkRotation(inverse, NativeOperationComparisonTest.compare(inverse), false, 8);
         checkPair("OOOO", "SLSL", Path.POSITIONAL, "A", "@0", "@0.r", "@0.s");
         checkPair("OOOO", "SLSL", Path.POSITIONAL, "A", "@0.r", "@0.s", "(@1 + @2)");
-        checkPair("OOOO", "SLSL", Path.UNSUPPORTED_SCOPE, "A", "@0", "@0", "@0.s");
+        checkPair("OOOO", "SLSL", Path.COSCOPED, "A", "@0", "@0", "@0.s");
 
         String flatFork = "pred beforeEdit { all x:one A, y:one x, z:one x.s | x.r=y and z.s=x }";
         String nestedFork = "pred afterEdit { all x:lone A | all y:some x, z:set x.s | x.r=y and z.s=x }";
-        checkPredicates("OOO", "LMS", Path.UNSUPPORTED_SCOPE, flatFork, nestedFork);
+        checkPredicates("OOO", "LMS", Path.COSCOPED, flatFork, nestedFork);
         String nestedChain = "pred beforeEdit { all x:one A | all y:one x, z:one y.s | x.r=y and z.s=x }";
         String editedChain = "pred afterEdit { all x:one A | all y:some x, z:set y.s | x.r=y and z.s=x }";
         checkPredicates("OOO", "OMS", Path.POSITIONAL, nestedChain, editedChain);
-        checkPredicates("OOO", "LMS", Path.UNSUPPORTED_SCOPE, nestedChain, editedChain.replace("x:one A", "x:lone A"));
+        checkPredicates("OOO", "LMS", Path.COSCOPED, nestedChain, editedChain.replace("x:one A", "x:lone A"));
         System.out.println("Original declaration paths checked for chains, forks, two-owner domains, ties and cheaper gaps");
     }
 }

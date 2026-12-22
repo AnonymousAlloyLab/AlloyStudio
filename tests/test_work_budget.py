@@ -138,11 +138,11 @@ class WorkBudgetTests(unittest.TestCase):
         # Counting discarded scalar memo rows cumulatively exhausted the
         # request allocation budget partway through this correct pool.
         result = pool.evaluate('feedback', calibrate_work_budget.request(row, references, draft, 'canonical'), 12)
-        self.assertEqual((result['status'], result.get('distance')), ('ok', 27))
+        self.assertEqual((result['status'], result.get('distance')), ('ok', 12))
         self.assertEqual(result['comparison'], {'strategy': 'nearest-known-correct', 'poolSize': 179,
                                                 'evaluatedCandidates': 179, 'complete': True})
         self.assertTrue(result['trace']['matrixReplayVerified'])
-        self.assertEqual(sum(op['cost'] for op in result['operations']), 27)
+        self.assertEqual(sum(op['cost'] for op in result['operations']), 12)
 
     def test_java_boundary_self_test(self):
         scratch = ROOT / 'build/work-budget-tests'
@@ -177,8 +177,8 @@ class WorkBudgetTests(unittest.TestCase):
         limited = pool.evaluate('feedback', catalogue_request('socialMedia-inv4', 19, 'canonical'), 30)
         elapsed = time.monotonic() - started
         if limited['status'] == 'ok':
-            # Ranking these same 338 references with unmodified ACGN v3.5 gives 171.
-            self.assertEqual(limited['distance'], 171)
+            # Ranking these same 338 references with unmodified ACGN v3.8 gives 214.
+            self.assertEqual(limited['distance'], 214)
             self.assertEqual(sum(op['cost'] for op in limited['operations']), limited['distance'])
             self.assertTrue(limited['trace']['matrixReplayVerified'])
             self.assertFalse(limited['trace']['hasAggregates'])

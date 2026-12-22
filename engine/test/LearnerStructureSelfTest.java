@@ -27,7 +27,7 @@ public final class LearnerStructureSelfTest {
         try (PrintStream discard = new PrintStream(OutputStream.nullOutputStream())) {
             System.setOut(discard);
             System.setErr(discard);
-            Canonical.Prepared prepared = prepare("all hidden: PrivateName | some hidden.privateRelation");
+            Canonical.Prepared prepared = prepare("all hidden: PrivateName | some hidden.privateRelation.privateRelation");
             // Reflection/JIT setup is not an assumption in production: the first
             // optional response can explicitly be partial under its 25ms cap.
             LearnerStructure.export(prepared);
@@ -50,7 +50,7 @@ public final class LearnerStructureSelfTest {
             }
             check(binding, "metric prefix binding exported");
 
-            Canonical.Prepared repeated = prepare("some privateRelation and no (PrivateName.privateRelation)");
+            Canonical.Prepared repeated = prepare("one privateRelation and lone (PrivateName.privateRelation)");
             JSONObject repeats = complete(repeated);
             validate(repeated, repeats);
             Map<String, Set<String>> categories = new HashMap<>();

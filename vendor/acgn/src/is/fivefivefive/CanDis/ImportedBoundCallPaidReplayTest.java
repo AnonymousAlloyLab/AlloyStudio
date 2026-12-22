@@ -75,10 +75,11 @@ public final class ImportedBoundCallPaidReplayTest {
         var local=prepare(base+"pred a {all x:A | x in x.r implies (one y:A | x in max[y])}","a","b");
         check(supports(local.a)&&!FastLocalPaidScope.checkedCalls(local.a.normalizedForms().get(0)).isEmpty(),"retained imported local argument with actual owner");sourcePremises(local.a);
         for(var direction:List.of(local,local.reverse()))check(NativeOperationComparison.compare(direction.a,direction.b,CanonicalAlloyPipeline.prepare(direction.a),CanonicalAlloyPipeline.prepare(direction.b)).status()==NativeOperationComparison.Status.MATCHED,"local imported call replay both directions");
+        boolean measured = CanonicalDistance.VERSION.equals("typed-fast-distance-v38-selected-temporal-references");
         for (var control : List.of(
-                Map.entry("pred a[z:A] {all x:A | max[x] in z}", 0),
+                Map.entry("pred a[z:A] {all x:A | max[x] in z}", measured ? 0 : 7),
                 Map.entry("pred a {all x:A | x in max[min[x]]}", 7),
-                Map.entry("pred a {all x:A | x in max[x+x.r]}", 0))) {
+                Map.entry("pred a {all x:A | x in max[x+x.r]}", measured ? 0 : 7))) {
             var q = prepare(base+control.getKey(), "a", "b");
             check(!supports(q.a), "outside paid prefix helper: "+control.getKey());
             var result = NativeOperationComparison.compare(q.a, q.b, CanonicalAlloyPipeline.prepare(q.a), CanonicalAlloyPipeline.prepare(q.b));

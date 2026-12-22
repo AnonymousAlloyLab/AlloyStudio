@@ -20,7 +20,7 @@ public final class CoalescedDeclarationWitnessTest {
         var module = AlloyUtil.compileAlloyModule(root.resolve(path + "_inv7.als").toString());
         var visitor = new MASGVisitor(new GlobalVariables(), module);
         visitor.visit(new ModelUnit(null, module), null);
-        var prepared = Canonical.prepare(visitor.getForest().get(visitor.getForestId("inv7")));
+        var prepared = Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId("inv7")));
         return new Endpoint(prepared, CanonicalAlloyPipeline.prepare(prepared));
     }
 
@@ -103,12 +103,12 @@ public final class CoalescedDeclarationWitnessTest {
         check((boolean)completion.invoke(null, original, target), "Restored original source authority");
     }
 
-    private static void searchLimits(Endpoint a, Endpoint b) {
+    private static void searchLimits(Endpoint a, Endpoint b, int expectedCost) {
         for (String key : List.of("acgn.maxGroupElements", "acgn.maxGroupPresentationWork")) {
             String old = System.getProperty(key);
             try {
                 System.setProperty(key, "1");
-                check(Canonical.distance(a.fast, b.fast) == 71 && Canonical.distance(b.fast, a.fast) == 71,
+                check(Canonical.distance(a.fast, b.fast) == expectedCost && Canonical.distance(b.fast, a.fast) == expectedCost,
                         "An exhausted optional orbit preserves the attained matrix score");
                 System.setProperty(key, "0");
                 try {
@@ -129,18 +129,19 @@ public final class CoalescedDeclarationWitnessTest {
         var dependent = load("under/KZ8wbD5EDKWRZPPvy");
         var ref52 = load("correct/B3fvfwqR2CiTKhBbJ");
         var ref63 = load("correct/uDNrKeeuQgSgoabDT");
-        var ref71 = load("correct/yzxz4a5t24fGTfv4k");
+        // R0-REL-036 factors the two images of the same singleton u in this reference.
+        var ref69 = load("correct/yzxz4a5t24fGTfv4k");
         var ref75 = load("correct/9GyCi669znXEy6DL3");
         var identity = List.of(0, 1);
         var reverse = List.of(2, 1, 0);
         sourceControls(independent, dependent, ref52);
-        searchLimits(independent, ref71);
+        searchLimits(independent, ref69, 69);
         compare(dependent, ref52, 52, identity, reverse);
         compare(ref52, dependent, 52, reverse, identity);
         compare(independent, ref63, 63, identity, reverse);
         compare(ref63, independent, 63, reverse, identity);
-        compare(independent, ref71, 71, identity, List.of(1, 2, 0));
-        compare(ref71, independent, 71, List.of(1, 0, 2), List.of(1, 0));
+        compare(independent, ref69, 69, identity, List.of(1, 2, 0));
+        compare(ref69, independent, 69, List.of(1, 0, 2), List.of(1, 0));
         compare(independent, ref75, 75, identity, reverse);
         compare(ref75, independent, 75, reverse, identity);
         System.out.println("CoalescedDeclarationWitnessTest: eight paid source programs and issued-frame controls");

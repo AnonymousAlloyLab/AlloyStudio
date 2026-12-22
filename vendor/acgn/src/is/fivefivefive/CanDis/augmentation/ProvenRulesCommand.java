@@ -3,7 +3,10 @@ package is.fivefivefive.CanDis.augmentation;
 import edu.mit.csail.sdg.alloy4.A4Reporter;
 import edu.mit.csail.sdg.ast.*;
 import edu.mit.csail.sdg.parser.CompUtil;
+import edu.mit.csail.sdg.parser.CompModule;
 import is.fivefivefive.CanDis.ProvenRewriteRule;
+import is.fivefivefive.CanDis.augmentation.rules.PredicateTheorems;
+import is.fivefivefive.CanDis.augmentation.rules.SideRules;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -48,7 +51,7 @@ public final class ProvenRulesCommand {
             throw new IllegalArgumentException("Expected two different local predicates");
         var run=ScopedFiberRun.execute(module,ordinal);
         boolean sat=run.solution().satisfiable();
-        var hits=rules(run,a,b);
+        var hits=rules(module,ordinal,run,a,b);
         if (sat && !hits.isEmpty()) throw new IllegalStateException("Native counterexample to "+hits);
         var hashes=new JSONObject();
         for (var f:files.entrySet()) hashes.put(f.getKey(),HexFormat.of().formatHex(
@@ -60,7 +63,7 @@ public final class ProvenRulesCommand {
             .put("result",hits.isEmpty()?"NO_RULE_MATCH":"SCOPED_EQUIVALENCE").put("rules",hits);
     }
 
-    static List<String> rules(ScopedFiberRun run, Func a, Func b) {
+    static List<String> rules(CompModule module, int ordinal, ScopedFiberRun run, Func a, Func b) {
         var hits=new ArrayList<String>();
         for (var rule:ProvenRewriteRule.values()) {
             if (rule.scope()!=ProvenRewriteRule.Scope.FIXED_COMMAND) continue;
@@ -70,7 +73,15 @@ public final class ProvenRulesCommand {
                 hits.add(rule.id());
             }
         }
-        return List.copyOf(hits);
+        // Preserve existing proof identities when more than one route applies.
+        if (!hits.isEmpty()) return List.copyOf(hits);
+        var solution = run.solution();
+        boolean temporal = solution.getMaxTrace() != -1;
+        if (!temporal) {
+            var side = SideRules.match(module, ordinal, a, b, solution.getBitwidth());
+            if (!side.isEmpty()) return side.stream().distinct().toList();
+        }
+        return PredicateTheorems.match(module, a, b, temporal, solution.getBitwidth());
     }
     public static void main(String[] args) throws Exception {
         if (args.length==1 && args[0].equals("list")) {

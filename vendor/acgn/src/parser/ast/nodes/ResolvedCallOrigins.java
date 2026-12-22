@@ -14,6 +14,13 @@ public final class ResolvedCallOrigins extends NodeMap {
   private final Map<Call, ExprCall> originals = new IdentityHashMap<>();
   private final NodeMap inherited;
   private boolean sealed;
+  private final Object sessionIdentity = new Object();
+
+  /** Retained terms compare this identity without keeping the parser tree and occurrence maps alive. */
+  public static Object sessionIdentity(Node node) {
+    return node.getNodeMap() instanceof ResolvedCallOrigins origins && origins.sealed
+        ? origins.sessionIdentity : null;
+  }
   final ResolvedBindingOrigins bindings = new ResolvedBindingOrigins();
 
   ResolvedCallOrigins(Node parent) {
@@ -48,7 +55,7 @@ public final class ResolvedCallOrigins extends NodeMap {
     return inherited != null ? inherited.findSrc(node) : super.findSrc(node);
   }
 
-  void seal() { bindings.seal(); sealed = true; }
+  void seal(edu.mit.csail.sdg.parser.CompModule module) { bindings.seal(module); sealed = true; }
 
   public static ExprCall original(Call call) {
     return call.getNodeMap() instanceof ResolvedCallOrigins origins && origins.sealed

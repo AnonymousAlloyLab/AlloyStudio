@@ -209,8 +209,11 @@ public final class CanonicalAlloyPipelineTest {
                     prepare(visitor, "leftUnivJoinLeft");
             CanonicalAlloyPipeline.Prepared leftUnivJoinRight =
                     prepare(visitor, "leftUnivJoinRight");
-            CanonicalAlloyPipeline.Prepared subtypeBoundaryJoin =
-                    prepare(visitor, "subtypeBoundaryJoin");
+            // Inspect the original JOIN certificate. The whole-predicate
+            // projection is allowed to remove its quantified operand.
+            CanonicalAlloyPipeline.Prepared subtypeBoundaryJoin = CanonicalAlloyPipeline.prepare(
+                    Canonical.prepareIndependent(visitor.getForest().get(
+                            visitor.getForestId("subtypeBoundaryJoin"))).originalRoot());
             CanonicalAlloyPipeline.Prepared relationFamilyJoin =
                     prepare(visitor, "relationFamilyJoin");
             CanonicalAlloyPipeline.Prepared disjointBoundaryJoin =
@@ -2667,6 +2670,8 @@ public final class CanonicalAlloyPipelineTest {
                 "run { some a,b:set U | #a=1 and some (a&b) and not (some disj x,y:a | x in b) } for 3",
                 "run { some a,b:set U | some a and no (a&b) and (some x:a | x in b+x) } for 3",
                 "run { some a,b:set U | #(a&b)=2 and not (one x:a | x in b) } for 3",
+                "run { let r = ((U-U)+Int)->U | not (domainCarrierIdentity[r] iff domainCarrierIdentityExpected[r]) } for 3",
+                "run { let r = U->((U-U)+Int) | not (rangeCarrierIdentity[r] iff rangeCarrierIdentityExpected[r]) } for 3",
                 "");
         CompModule module = CompUtil.parseEverything_fromString(
                 edu.mit.csail.sdg.alloy4.A4Reporter.NOP, source);
@@ -2726,8 +2731,6 @@ public final class CanonicalAlloyPipelineTest {
                 {"rangeRestrictorDifference", "rangeRestrictorDifferenceExpected"},
                 {"domainUnivIdentity", "domainUnivIdentityExpected"},
                 {"rangeUnivIdentity", "rangeUnivIdentityExpected"},
-                {"domainCarrierIdentity", "domainCarrierIdentityExpected"},
-                {"rangeCarrierIdentity", "rangeCarrierIdentityExpected"},
                 {"domainCarrierBound", "domainCarrierBoundExpected"},
                 {"rangeCarrierBound", "rangeCarrierBoundExpected"},
                 {"domainEmptyRestrictor", "domainEmptyRestrictorExpected"},
@@ -2810,6 +2813,12 @@ public final class CanonicalAlloyPipelineTest {
                     "certified relational factoring failed for " + pair[0]);
         }
 
+        for (String name : List.of("domainCarrierIdentity", "rangeCarrierIdentity")) {
+            var actual = prepare(visitor, name);
+            var expected = prepare(visitor, name + "Expected");
+            check(!actual.equivalentTo(expected) && CanonicalAlloyPipeline.distance(actual, expected) > 0,
+                    "a wider actual can cross the declared " + name + " endpoint");
+        }
         check(!prepare(visitor, "joinIntersection").equivalentTo(
                         prepare(visitor, "joinIntersectionExpanded")),
                 "JOIN must not distribute over intersection as an equality");
@@ -3880,7 +3889,7 @@ public final class CanonicalAlloyPipelineTest {
         check(id != null, "missing MASG predicate " + predicate);
         Multigraph graph = visitor.getForest().get(id);
         check(graph != null, "missing MASG graph " + predicate);
-        Canonical.Prepared prepared = Canonical.prepare(graph);
+        Canonical.Prepared prepared = Canonical.prepareIndependent(graph).originalRoot();
         check(!prepared.normalizedForms().isEmpty(),
                 "missing normalized form for " + predicate);
         NormalForm root = prepared.normalizedForms().get(0);
@@ -4478,16 +4487,17 @@ public final class CanonicalAlloyPipelineTest {
                 + "pred localPermutationRight {\n"
                 + "  some {a, b: S | b in a.r}\n"
                 + "}\n"
-                + "pred namedRefFirst { orderingS/first in S }\n"
-                + "pred namedRefLast { orderingS/last in S }\n"
+                // Either endpoint is always in S. Protected can distinguish them.
+                + "pred namedRefFirst { orderingS/first in Protected }\n"
+                + "pred namedRefLast { orderingS/last in Protected }\n"
                 + "pred temporalBinderTarget {\n"
-                + "  always all x, y: S | x->y in r implies eventually y in S\n"
+                + "  always all x, y: S | x->y in r implies eventually y in Protected\n"
                 + "}\n"
                 + "pred temporalBinderWrongTarget {\n"
-                + "  always all x, y: S | x->y in r implies eventually x in S\n"
+                + "  always all x, y: S | x->y in r implies eventually x in Protected\n"
                 + "}\n"
                 + "pred temporalBinderRenamed {\n"
-                + "  always all a, b: S | b->a in r implies eventually a in S\n"
+                + "  always all a, b: S | b->a in r implies eventually a in Protected\n"
                 + "}\n"
                 + "pred phaseLocalTemporalBinder {\n"
                 + "  no T and (all f: S | once f in Trash implies always f in Trash)\n"

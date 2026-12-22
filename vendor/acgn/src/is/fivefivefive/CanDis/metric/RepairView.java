@@ -653,6 +653,7 @@ public final class RepairView {
     private final TemporalNode temporalRoot;
     private final List<Phase> phases;
     private final boolean hasNonSingletonDeclaration;
+    private final List<Declaration> parameterSignature;
     private final SemanticProfile semanticProfile;
     private final StructuralKey producerObservationKey;
     private final String producerObservationDigest;
@@ -703,6 +704,11 @@ public final class RepairView {
         this.phases = immutable(phases, "phase");
         this.hasNonSingletonDeclaration = this.phases.stream().anyMatch(p -> p.quantifiers().stream()
                 .anyMatch(q -> !q.cardinality().equals("ONE")));
+        // The producer's body observation can erase every use of a parameter.
+        // Repair also observes the ordered predicate signature, including unused slots.
+        this.parameterSignature = this.phases.isEmpty() ? List.of() : this.phases.get(0).bindings().stream()
+                .filter(binding -> binding.role() == BindingRole.PARAMETER)
+                .sorted(java.util.Comparator.comparingInt(Binding::ordinal)).map(Binding::declaration).toList();
         this.semanticProfile = Objects.requireNonNull(
                 semanticProfile, "semanticProfile");
         this.producerObservationKey = Objects.requireNonNull(
@@ -765,6 +771,18 @@ public final class RepairView {
 
     public String producerObservationDigest() {
         return producerObservationDigest;
+    }
+
+    /** Original positional parameter types and multiplicities, including unused parameters. */
+    public boolean hasSameParameterSignature(RepairView other) {
+        if (parameterSignature.size() != other.parameterSignature.size()) return false;
+        for (int i = 0; i < parameterSignature.size(); i++) {
+            var a = parameterSignature.get(i);
+            var b = other.parameterSignature.get(i);
+            if (!a.sameCertifiedPayload(b) || !Objects.equals(a.observationType(), b.observationType())
+                    || !Objects.equals(a.observationDomain(), b.observationDomain())) return false;
+        }
+        return true;
     }
 
     boolean hasSameProducerObservation(RepairView other) {

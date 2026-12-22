@@ -22,11 +22,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Trace the pinned Fast Rewrite metric, retaining private labels only for replay.
- * The framework's public explanatory trace does not expose optimal assignments.
- * This bridge reuses its binder alignment and atomic costs, then reconstructs
- * the same ordered DP / unordered assignment choices with learner-node pointers.
- */
+/** Project the checked Fast Rewrite replay onto learner occurrences.
+ * The private labels and native evidence never enter the public trace. */
 public final class LiveTrace {
     private static final Class<?> METADATA = nested("EGraphMetadata");
     private static final Method MAP = method("bestVariableMapping", NormalForm.class, NormalForm.class, Map.class, Set.class, Set.class);
@@ -97,6 +94,11 @@ public final class LiveTrace {
         JSONObject evidence = trace.json();
         if (!evidence.getBoolean("metricRepresentationExecutionChecked"))
             throw new IllegalStateException("Native metric replay incomplete");
+        // v3.8 includes parameter gaps in the quantifier tariff. Studio edits
+        // only the body, so a paid header edit has no learner-side coordinate.
+        if (evidence.has("nativeParameterProgram")
+                && evidence.getJSONObject("nativeParameterProgram").getInt("cost") != 0)
+            throw new IllegalStateException("Cannot project parameter edits into a predicate body");
         List<NormalForm> left = trace.comparisonForms(true);
         List<NormalForm> right = trace.comparisonForms(false);
         CanonicalDistance.Prepared learnerMetric = metricPrepared(learner);

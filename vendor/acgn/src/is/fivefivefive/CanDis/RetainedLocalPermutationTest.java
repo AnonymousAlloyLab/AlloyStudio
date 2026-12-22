@@ -14,7 +14,7 @@ public final class RetainedLocalPermutationTest {
         try{return m.invoke(null,args);}catch(InvocationTargetException e){if(e.getCause() instanceof RuntimeException r)throw r;throw e;}
     }
     private static void require(NormalForm source,NormalForm view,int[] order)throws Exception {
-        call("requireOrder",new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class},source,view,source.getMatrixQuantiVars(),order);
+        call("requireOrder",new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class,boolean.class},source,view,source.getMatrixQuantiVars(),order,false);
     }
     @FunctionalInterface private interface Action {void run()throws Exception;}
     private static void reject(Action action,String why)throws Exception {

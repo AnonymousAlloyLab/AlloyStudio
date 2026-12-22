@@ -1,7 +1,19 @@
-The Java adapter executes the pinned ACGN Fast Rewrite `Canonical` API. It does
-not substitute text, token, Levenshtein, or representative-tree distance for the
-framework's temporal + quantifier + matrix metric. This is the Fast Rewrite
-compatibility metric, not the certificate-integrated quotient metric.
+# AlloyStudio feedback engine
+
+Canonical feedback uses [ACGN / CanDis v3.8](https://github.com/AlexandervonWu/ACGN/tree/9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d)
+and its Fast Rewrite metric `typed-fast-distance-v54-predicate-rules`.
+The [vendor manifest](../vendor/acgn/snapshot.json) records the tagged commit,
+file hashes and local changes for source locations, rendering, request limits
+and bundled library calls.
+
+The adapter calls `Canonical.prepareIndependent` separately for the learner
+and each reference. This applies guarded rewrites to the selected predicate
+without including another predicate in its equivalence class. For example,
+given `sig A { r: set A }`, the predicates `all x,y:A | x->y in r` and
+`r = A->A` now have distance zero. Adding `or x=y` to the quantified body
+allows diagonal tuples to be absent, so the rewrite no longer applies.
+Canonical distances, nearest references and displayed edits can change
+from v3.5. Raw AST feedback still compares the original syntax trees.
 
 Build with `./engine/build.sh`. Python 3.10+, a JDK 17+ with `javac`, and
 `vendor/acgn/{src,lib}` are required. The entry point uses the shared
@@ -126,35 +138,20 @@ allowlist. A missing oracle polarity leaves the score unavailable; it does not
 invent a perfect score. The browser treats these results independently from
 canonical feedback and discards stale draft responses.
 
-`LiveTrace` reconstructs the matrix metric's actual optimal alignment using
-ordered child dynamic programming and Hungarian assignment for unordered
-children. It reuses the pinned framework's coherent and local alpha mappings
-and atomic update costs through narrowly scoped reflection. The vendored
-framework includes a local parser-origin presentation metadata patch for the
-locators; its base commit and delivered hashes are recorded in
-`vendor/acgn/snapshot.json`. The trace includes CALL identity changes omitted
-by upstream `Canonical.edits`, and avoid the upstream trace's independently
-sorted ordered alignment. Quantifier edits likewise backtrack the metric's
-binding-tuple dynamic program.
+For the nearest reference, `LiveTrace` calls `Canonical.evaluateWithTrace`
+and checks that the replayed temporal, quantifier and matrix costs match
+the scores used to select the winner. Only checked operations with matching
+costs are projected into learner hints. Native payloads stay private.
+The adapter maps declaration ordinals and matrix paths back to the learner's
+displayed form. An unresolved native occurrence or a cost mismatch makes
+the comparison unavailable. A paid change to a predicate parameter also
+makes feedback unavailable because the editor fixes the predicate header.
 
-Before release, each matrix reconstruction privately rebuilds the reference's
-metric-labelled tree from the chosen source alignments and unit operations.
-Zero-cost alpha mapping and unordered permutation are part of that metric
-view. Both reconstructed cost and replay must agree with the authoritative
-matrix component; failure returns an unavailable comparison. The public
-`trace.matrixReplayVerified` flag reports this in-process check. Java negative
-controls verify that omitted and corrupted replacement events are rejected,
-and small assignment witnesses are compared with exhaustive permutations.
-
-Temporal feedback still uses upstream explanatory operations. If its count
-differs from the temporal metric, an explicit `kind: "component-edit"` aggregate
-carries the exact temporal cost; `trace.hasAggregates` marks this case. Matrix
-operations never use that fallback. The sum of public operation costs equals
-the distance. This is metric-view replay under the pinned framework, not an
-independently certified semantic proof or an executable source patch;
-`trace.certifiedOptimalScript` remains false. Zero distance reports no operations
-and does not establish unrestricted Alloy semantic equivalence or exercise
-satisfaction.
+`trace.matrixReplayVerified` reports the in-process metric replay.
+`trace.certifiedOptimalScript` remains false. The hints do not constitute an
+executable source patch or an independent proof of semantic equivalence.
+A zero distance yields no edits. Use the separate behavioral check to test
+exercise satisfaction within the configured Alloy bounds.
 
 The replacement token allowlist is:
 `and or not implies iff = != > >= in < <= !> !>= !in !< !<= some no one lone all
@@ -171,6 +168,14 @@ body-only editing, module/import policy, input size, and concurrency limits.
 
 Run `java -Xmx256m -cp 'build/engine/classes:vendor/acgn/lib/*' live.EngineSelfTest`
 after building for the focused adapter regression suite.
+With the bundled catalogue, `python3 scripts/check_catalogue_feedback.py`
+checks every full reference pool using the oracle and a selected learner
+draft in both feedback modes (724 requests across 181 exercises).
+It also checks the 181 draft minima and all three cost components against
+a digest generated with an independent build of the unmodified v3.8 tag.
+The baseline uses the [selected drafts](../benchmarks/alloy4fun/protocol/quality-selection-181.json)
+and all 7,731 catalogue references. The digest covers the exercise ID, pool
+size, distance, temporal cost, quantifier cost and matrix cost in that order.
 
 ## Behavioral rewards and retained instances
 

@@ -48,7 +48,7 @@ public final class NativeOperationComparison {
             return true;
         }
     }
-    private static final int MAX_NODES=512,MAX_DEPTH=48,MAX_BINDINGS=6;
+    private static final int MAX_NODES=512,MAX_DEPTH=PhaseReplay.MAX_REPLAY_DEPTH,MAX_BINDINGS=6;
     // The receipt key DAG follows certificate-derivation depth, not JSON nesting.
     // Measured maximum over the 16 retained Slot12 directions after exact
     // sharing is 1332 (old prefix census 42 was truncated by the visit guard).
@@ -63,6 +63,10 @@ public final class NativeOperationComparison {
     static Result invalid(String reason) { return new Result(Status.INVALID_REPLAY,reason,new JSONObject()); }
 
     static Result compare(Canonical.Prepared a,Canonical.Prepared b,CanonicalAlloyPipeline.Prepared ca,CanonicalAlloyPipeline.Prepared cb) {
+        if (Canonical.originalRootsMatch(a,b)) {
+            a = a.originalRoot();
+            b = b.originalRoot();
+        }
         if(TemporalOperationCorrespondence.temporal(a)||TemporalOperationCorrespondence.temporal(b)) {
             try {return compare(a,b,CanonicalRepairTraces.fast(a,b),CanonicalRepairTraces.certified(ca,cb));}
             catch(RuntimeException e){return failure(e,null);}
@@ -72,11 +76,19 @@ public final class NativeOperationComparison {
     }
 
     static Result compareOutcome(Canonical.Prepared a,Canonical.Prepared b,DistanceReplayDiagnostics.Capture capture) {
+        if (Canonical.originalRootsMatch(a,b)) {
+            a = a.originalRoot();
+            b = b.originalRoot();
+        }
         if(capture.failure()!=null)return failure(capture.failure(),capture.report());
         return compareSelected(a,b,capture::report);
     }
 
     static Result compare(Canonical.Prepared a,Canonical.Prepared b,NativeRepairTrace fast,NativeRepairTrace certified) {
+        if (Canonical.originalRootsMatch(a,b)) {
+            a = a.originalRoot();
+            b = b.originalRoot();
+        }
         if(TemporalOperationCorrespondence.temporal(a)||TemporalOperationCorrespondence.temporal(b)) {
             JSONObject report=null;
             try {
@@ -89,6 +101,10 @@ public final class NativeOperationComparison {
 
     /** Recheck a diagnostic using its actual immutable numeric selections. */
     static Result compareCaptured(Canonical.Prepared a,Canonical.Prepared b,NativeRepairTrace fast,NativeRepairTrace certified,JSONObject report) {
+        if (Canonical.originalRootsMatch(a,b)) {
+            a = a.originalRoot();
+            b = b.originalRoot();
+        }
         try {
             if(!TemporalOperationCorrespondence.temporal(a)&&!TemporalOperationCorrespondence.temporal(b)) {
                 TemporalOperationCorrespondence.replay(fast,report.getJSONObject("fast"));
@@ -111,7 +127,9 @@ public final class NativeOperationComparison {
             report=capture.get();
             var order=a.multiplicityOrderWith(b);
             var guarded = requiresDomainReceipts(a, b, order);
-            Endpoint left=new Endpoint(a,order,guarded),right=new Endpoint(b,order,guarded);
+            boolean parameterGaps = a.normalizedForms().size() == 1 && b.normalizedForms().size() == 1
+                    && FixedParameterContext.admitsNativePath(a.normalizedForms().get(0), b.normalizedForms().get(0), order);
+            Endpoint left=new Endpoint(a,order,guarded,parameterGaps),right=new Endpoint(b,order,guarded,parameterGaps);
             // A bridge refusal cannot erase the already captured native paths.
             // It also cannot be promoted to a demonstrated action mismatch.
             selectRepresentatives(left,right,report);
@@ -128,11 +146,17 @@ public final class NativeOperationComparison {
     /** Replays a captured diagnostic against fresh authority from these exact
      * frozen endpoint objects. No JSON success flag is accepted as authority. */
     static Result compareCaptured(Canonical.Prepared a,Canonical.Prepared b,JSONObject report) {
+        if (Canonical.originalRootsMatch(a,b)) {
+            a = a.originalRoot();
+            b = b.originalRoot();
+        }
         try {
             boundedJson(report,new long[]{120_000,4_000_000},0);
             var order=a.multiplicityOrderWith(b);
             var guarded = requiresDomainReceipts(a, b, order);
-            Endpoint left=new Endpoint(a,order,guarded),right=new Endpoint(b,order,guarded);
+            boolean parameterGaps = a.normalizedForms().size() == 1 && b.normalizedForms().size() == 1
+                    && FixedParameterContext.admitsNativePath(a.normalizedForms().get(0), b.normalizedForms().get(0), order);
+            Endpoint left=new Endpoint(a,order,guarded,parameterGaps),right=new Endpoint(b,order,guarded,parameterGaps);
             selectRepresentatives(left,right,report);
             Map<String,String> ap,bp;
             try { ap=bridge(left,"source"); bp=bridge(right,"target"); }
@@ -185,6 +209,8 @@ public final class NativeOperationComparison {
 
     private static Result verify(Endpoint a,Endpoint b,Map<String,String> ap,Map<String,String> bp,JSONObject report) {
         boundedJson(report,new long[]{120_000,4_000_000},0);
+        supported(a.params.isEmpty() && b.params.isEmpty() || a.parameterGaps || FixedParameterContext.admits(a.source, b.source),
+                "PARAMETER_OR_IMPORTED_SCOPE_UNSUPPORTED");
         require(new JSONArray().put(a.commitment).put(b.commitment).similar(report.getJSONArray("nativeOperationEndpoints")),"Foreign original endpoint commitment");
         JSONObject fast=report.getJSONObject("fast"),cert=report.getJSONObject("certified");
         for(var arm:List.of(fast,cert)) {
@@ -221,7 +247,7 @@ public final class NativeOperationComparison {
         var evidence=new JSONObject().put("endpointCorrespondenceChecked",true).put("sourceCertificatesChecked",true)
                 .put("fixedChoiceReplaysChecked",true).put("fastActionCount",fa.length()).put("certifiedActionCount",ca.length())
                 .put("diagnostic",report).put("fastActions",fa).put("certifiedActions",ca);
-        if (domains != null) {
+        if (domains != null || a.coScoped) {
             var guards = new JSONArray();
             a.bindDomainGuards("source", fa, ca, guards);
             b.bindDomainGuards("target", fa, ca, guards);
@@ -252,6 +278,32 @@ public final class NativeOperationComparison {
     }
 
     private static PaidDeclarationPresentation paidPresentation(Endpoint a, Endpoint b, JSONObject arm) {
+        require(arm.has("coScopedDeclarationDomains") == a.coScoped, "Unexpected or missing co-scoped domains");
+        if (a.coScoped) {
+            var domains = new JSONObject().put("source", GuardedDomainCarriers.slots(a.source, true))
+                    .put("target", GuardedDomainCarriers.slots(b.source, true));
+            require(domains.similar(arm.optJSONObject("coScopedDeclarationDomains")), "Changed original co-scoped domains");
+            var selected = arm.optJSONObject("selectedPaidDeclarationPresentation");
+            require(selected != null, "Missing co-scoped tuple presentation");
+            int[] left = ints(selected.getJSONArray("sourceOriginalOrdinals"));
+            int[] right = ints(selected.getJSONArray("targetOriginalOrdinals"));
+            require(left.length == a.qs.size() && right.length == b.qs.size(), "Co-scoped tuple presentation coverage");
+            int pairs = Math.min(left.length, right.length);
+            for (var side : List.of(left, right)) {
+                boolean[] seen = new boolean[side.length];
+                for (int i = 0; i < side.length; i++) {
+                    int slot = side[i];
+                    require(slot >= 0 && slot < side.length && !seen[slot], "Nonbijective co-scoped tuple presentation");
+                    seen[slot] = true;
+                    if (i > pairs || side == left && i > 0 && i < pairs)
+                        require(side[i - 1] < slot, "Co-scoped source or unlinked suffix is out of original order");
+                }
+            }
+            var presentation = new PaidDeclarationPresentation(0, Arrays.stream(left).boxed().toList(),
+                    0, Arrays.stream(right).boxed().toList());
+            require(presentation.json().similar(selected), "Changed co-scoped declaration phase");
+            return presentation;
+        }
         if (!arm.has("selectedPaidDeclarationPresentation")) return null;
         var selected = arm.getJSONObject("selectedPaidDeclarationPresentation");
         require(arm.getInt("quantifierDistance") > 0, "Unfunded declaration presentation");
@@ -268,15 +320,45 @@ public final class NativeOperationComparison {
         var targetBase = selectedBase == null || selectedBase.targetOriginalOrdinals().isEmpty() ? b.base : selectedBase.targetOriginalOrdinals();
         var phase=arm.getJSONArray("phases").getJSONObject(0); require(phase.getInt("phase")==0,"Foreign matrix phase");
         var components=arm.getJSONObject("declarationSlice").getJSONArray("components");
-        require(components.length()==(certified?2:1),"Declaration component coverage");
-        if(certified) require(DeclarationReplay.verify(List.of(),List.of(),components.getJSONObject(0).getJSONObject("receipt"))==0,"Parameter actions");
-        var component=components.getJSONObject(certified?1:0); require(component.getInt("phase")==0,"Foreign declaration phase");
+        int parameterCost = a.parameterGaps ? CanonicalDistance.originalDeclarationMinimum(a.params, b.params) : 0;
+        boolean parameterSlice = certified || parameterCost != 0;
+        require(components.length() == (parameterSlice ? 2 : 1), "Declaration component coverage");
+        var parameterLinks = new LinkedHashMap<String, String>();
+        if (parameterSlice) {
+            var source = certified ? a.certParams : FixedParameterContext.atoms(a.source);
+            var target = certified ? b.certParams : FixedParameterContext.atoms(b.source);
+            var parameterProgram = components.getJSONObject(0).getJSONObject("receipt");
+            require(DeclarationReplay.verify(source, target, parameterProgram) == parameterCost, "Parameter actions");
+            for (Object item : parameterProgram.getJSONArray("operations")) {
+                var move = (JSONObject) item;
+                int i = move.getInt("leftIndex"), j = move.getInt("rightIndex");
+                if (i >= 0 && j >= 0) parameterLinks.put(a.params.get(i).getName(), b.params.get(j).getName());
+            }
+            var executable = certified ? arm.getJSONArray("nativeDeclarationPrograms").getJSONObject(0)
+                    : arm.getJSONObject("nativeParameterProgram");
+            require(DeclarationReplay.execute(source, target, executable) == parameterCost, "Changed parameter charge");
+            var diagnosticMoves = parameterProgram.getJSONArray("operations");
+            var nativeMoves = executable.getJSONArray("operations");
+            require(diagnosticMoves.length() == nativeMoves.length(), "Changed parameter path length");
+            for (int i = 0; i < nativeMoves.length(); i++) {
+                var diagnostic = diagnosticMoves.getJSONObject(i);
+                var actual = nativeMoves.getJSONObject(i);
+                require(diagnostic.getInt("leftIndex") == actual.getInt("leftIndex")
+                        && diagnostic.getInt("rightIndex") == actual.getInt("rightIndex"), "Changed parameter path");
+            }
+        } else for (int i = 0; i < a.params.size(); i++)
+            parameterLinks.put(a.params.get(i).getName(), b.params.get(i).getName());
+        var component=components.getJSONObject(parameterSlice ? 1 : 0); require(component.getInt("phase")==0,"Foreign declaration phase");
         var receipt=component.getJSONObject("receipt");
         var as=a.atoms(receipt.getJSONArray("source"),certified); var bs=b.atoms(receipt.getJSONArray("target"),certified);
         int declarations=DeclarationReplay.verify(as,bs,receipt);
         Map<String,String> selected=certified?certMapping(a,b,arm.getJSONArray("selectedGlobalMapping")):stringMapping(phase.getJSONObject("alphaMapping"));
         validateMapping(a,b,selected);
-        if (a.sourceOrdered || a.guardedCarriers || selectedBase != null
+        require(selected.entrySet().containsAll(parameterLinks.entrySet())
+                && selected.entrySet().stream().allMatch(link -> parameterLinks.entrySet().contains(link)
+                        || a.ordinals.containsKey(link.getKey()) && b.ordinals.containsKey(link.getValue())),
+                "Matrix parameter links differ from ordered declaration steps");
+        if ((!a.params.isEmpty() || !b.params.isEmpty()) || a.sourceOrdered || a.guardedCarriers || selectedBase != null
                 || declarations > 0 && !FlatPaidDeclarationPresentations.candidates(a.source, b.source).isEmpty()) {
             a.checkBindingContext(arm.optJSONArray("sourceBindingContexts"), certified);
             b.checkBindingContext(arm.optJSONArray("targetBindingContexts"), certified);
@@ -316,6 +398,19 @@ public final class NativeOperationComparison {
                 if(op.getInt("cost")!=0) actualPaid.put(an.get(i),bn.get(j));
             }
         }
+        if (a.coScoped) {
+            var allLinks = new HashMap<>(diagonals);
+            for (int i = 0; i < Math.min(a.params.size(), b.params.size()); i++) allLinks.put(a.params.get(i).getName(), b.params.get(i).getName());
+            require(diagonals.size() == Math.min(an.size(), bn.size()) && selected.equals(allLinks) && completed.equals(allLinks),
+                    "Co-scoped matrix mapping must execute exactly its declaration links");
+            // Each surplus source tuple requires a paid diagonal for every bijection.
+            var balance = new HashMap<List<String>, Integer>();
+            for (var atom : as) balance.merge(atom.tuple(), 1, Integer::sum);
+            for (var atom : bs) balance.merge(atom.tuple(), -1, Integer::sum);
+            int surplus = balance.values().stream().mapToInt(delta -> Math.max(0, delta)).sum();
+            int minimum = surplus + Math.max(0, bs.size() - as.size());
+            require(declarations == minimum, "Co-scoped tuple presentation failed its declaration lower bound");
+        }
         if (a.sourceGapped) require(selected.equals(diagonals) && completed.equals(diagonals),
                 "Gapped declaration path must select exactly its paired matrix owners");
         for(var entry:completed.entrySet()) if(!selected.containsKey(entry.getKey()))
@@ -326,24 +421,26 @@ public final class NativeOperationComparison {
         if(paid==null && completion!=null)paid=completion.optJSONObject("paidCorrespondence");
         if(paid!=null) {
             var links=stringValues(paid); if(certified) links=coordinateMap(a,b,links);
+            if (certified) for (var parameter : parameterLinks.entrySet())
+                require(parameter.getValue().equals(links.remove(parameter.getKey())), "Wrong selected parameter diagonal");
             require(links.equals(actualPaid),"Paid declaration action coverage");
             for(var entry:links.entrySet()) require(entry.getValue().equals(completed.get(entry.getKey()))
                     && entry.getValue().equals(diagonals.get(entry.getKey())),"Paid matrix/declaration conflict");
         }
         var matrix=phase.getJSONObject("receipt");
         JSONObject program = null;
-        if (a.guardedCarriers || a.sourceOrdered) {
+        if (!a.params.isEmpty() || !b.params.isEmpty() || a.guardedCarriers || a.sourceOrdered || a.coScoped) {
             program = phase.optJSONObject("program");
             require(program != null, "Missing native matrix executable");
         }
         int matrixCost=certified?QuotientRepairDistance.verifyFixedMatrixReplay(a.view,b.view,
                 QuotientRepairDistance.projectFixedMatrixMapping(a.view,b.view,indices(a,b,selected)),
                 QuotientRepairDistance.projectFixedMatrixMapping(a.view,b.view,indices(a,b,completed)),matrix,program):CanonicalDistance.verifyFixedMatrixReplay(a.fast,b.fast,selected,completed,matrix,program);
-        require(matrixCost==arm.getInt("matrixDistance") && declarations==arm.getInt("quantifierDistance"),"Native numeric endpoint costs");
+        require(matrixCost==arm.getInt("matrixDistance") && declarations+parameterCost==arm.getInt("quantifierDistance"),"Native numeric endpoint costs");
         JSONObject temporal=arm.getJSONObject("temporalSlice");
         TemporalReplay.verify(a.view.temporalRoot(),b.view.temporalRoot(),RepairView.TemporalNode::label,RepairView.TemporalNode::children,temporal);
         require(arm.getInt("temporalDistance")==0 && temporal.getInt("cost")==0 && temporal.getJSONArray("operations").isEmpty(),"Temporal identity slice");
-        require(arm.getInt("distance")==matrixCost+declarations,"Total cost linkage");
+        require(arm.getInt("distance")==matrixCost+declarations+parameterCost,"Total cost linkage");
         PhaseReplay.verifyDiagnosticOrder(temporal,arm.getJSONObject("declarationSlice"),arm.getJSONArray("phases"),arm.getJSONArray("orderedDiagnosticActions"));
         var pa=a.permutation(as, certified, sourceBase); var pb=b.permutation(bs, certified, targetBase);
         JSONObject permutation=component.optJSONObject("connectingPermutation");
@@ -354,8 +451,8 @@ public final class NativeOperationComparison {
         }
         if(permutation!=null && permutation.has("sourcePresentation")) {
             require(permutation.getString("admission").equals("INDEPENDENT_TYPED_PREFIX_PRESENTATION"),"Presentation law");
-            a.checkPresentation(pa,sourceBase,certified,permutation.getJSONObject("sourcePresentation"));
-            b.checkPresentation(pb,targetBase,certified,permutation.getJSONObject("targetPresentation"));
+            a.checkPresentation(pa,sourceBase,certified,permutation.getJSONObject("sourcePresentation"), declarations + parameterCost == 0);
+            b.checkPresentation(pb,targetBase,certified,permutation.getJSONObject("targetPresentation"), declarations + parameterCost == 0);
         } else {
             a.checkGlobalPermutation(new JSONArray(a.globalPermutation(pa, sourceBase)));
             b.checkGlobalPermutation(new JSONArray(b.globalPermutation(pb, targetBase)));
@@ -384,11 +481,44 @@ public final class NativeOperationComparison {
             List<Integer> sourceBase, List<Integer> targetBase) {
         var programs=arm.getJSONArray("nativeDeclarationPrograms");
         require(programs.length()==(certified?2:1),"Native declaration component coverage");
-        if(certified) require(DeclarationReplay.execute(List.of(),List.of(),programs.getJSONObject(0))==0,"Native parameter actions");
+        var actions = new JSONArray();
+        boolean hasParameters = !a.params.isEmpty() || !b.params.isEmpty();
+        if (!certified) require(arm.has("nativeParameterProgram") == hasParameters, "Unexpected or missing parameter program");
+        int parameterCost = 0;
+        if (certified || hasParameters) {
+            var paramProgram = certified ? programs.getJSONObject(0) : arm.getJSONObject("nativeParameterProgram");
+            var source = certified ? a.certParams : FixedParameterContext.atoms(a.source);
+            var target = certified ? b.certParams : FixedParameterContext.atoms(b.source);
+            int expected = a.parameterGaps ? CanonicalDistance.originalDeclarationMinimum(a.params, b.params) : 0;
+            parameterCost = DeclarationReplay.execute(source, target, paramProgram);
+            require(parameterCost == expected, "Native parameter actions");
+            var moves = paramProgram.getJSONArray("operations");
+            for (int i = 0; i < moves.length(); i++) {
+                var op = moves.getJSONObject(i);
+                int left = op.getInt("leftIndex"), right = op.getInt("rightIndex");
+                String kind = op.getString("kind");
+                int cost = op.getInt("cost");
+                actions.put(new JSONObject().put("stage", "declaration").put("role", "parameter").put("kind", kind)
+                        .put("source", left < 0 ? JSONObject.NULL : left).put("target", right < 0 ? JSONObject.NULL : right)
+                        .put("cost", cost).put("sourceTuple", left < 0 ? JSONObject.NULL : new JSONArray(source.get(left).tuple()))
+                        .put("targetTuple", right < 0 ? JSONObject.NULL : new JSONArray(target.get(right).tuple())));
+            }
+        }
         var receipt=programs.getJSONObject(certified?1:0);
         var as=a.atoms(receipt.getJSONArray("source"),certified); var bs=b.atoms(receipt.getJSONArray("target"),certified);
-        require(DeclarationReplay.execute(as,bs,receipt)==arm.getInt("quantifierDistance"),"Native declaration charge");
+        require(parameterCost + DeclarationReplay.execute(as,bs,receipt)==arm.getInt("quantifierDistance"),"Native declaration charge");
         var pa=a.permutation(as, certified, sourceBase); var pb=b.permutation(bs, certified, targetBase);
+        if (a.coScoped) {
+            require(identity(pa) && identity(pb), "Native co-scoped declaration order differs from its chosen presentation");
+            var moves = receipt.getJSONArray("operations");
+            require(moves.length() == Math.max(as.size(), bs.size()), "Native co-scoped declaration coverage");
+            for (int i = 0; i < moves.length(); i++) {
+                var move = moves.getJSONObject(i);
+                require(move.getInt("leftIndex") == (i < as.size() ? i : -1)
+                                && move.getInt("rightIndex") == (i < bs.size() ? i : -1),
+                        "Native co-scoped declaration program must execute the selected links and one-sided suffix");
+            }
+        }
         if(certified) {
             var selected=arm.getJSONObject("selectedDeclarationPermutation");
             require(Arrays.equals(a.globalPermutation(pa, sourceBase),ints(selected.getJSONArray("left")))
@@ -401,7 +531,7 @@ public final class NativeOperationComparison {
             a.checkGlobalPermutation(new JSONArray(a.globalPermutation(pa, sourceBase))); b.checkGlobalPermutation(new JSONArray(b.globalPermutation(pb, targetBase)));
         }
         var an=as.stream().map(x->a.name(x,certified)).toList(); var bn=bs.stream().map(x->b.name(x,certified)).toList();
-        var actions=new JSONArray().put(new JSONObject().put("stage","declarationPermutation").put("cost",0)
+        actions.put(new JSONObject().put("stage","declarationPermutation").put("cost",0)
                 .put("source",new JSONArray(an.stream().map(a::ordinal).toList()))
                 .put("target",new JSONArray(bn.stream().map(b::ordinal).toList())));
         for(Object item:receipt.getJSONArray("operations")) {
@@ -421,10 +551,13 @@ public final class NativeOperationComparison {
         final RepairView view;
         final Phase phase;
         final TheoryAlloyAdapter.Result evidence;
-        final List<QuantiVar> qs;
+        final List<QuantiVar> qs, params;
+        final List<DeclarationReplay.Atom> certParams;
         final List<Integer> base;
+        final boolean coScoped;
         final boolean sourceOrdered;
         final boolean sourceGapped;
+        final boolean parameterGaps;
         final boolean guardedCarriers;
         private record ProjectedMembership(String path, EGraphNode originalRead) { }
         final Map<EGraphNode,List<ProjectedMembership>> membershipPaths = new IdentityHashMap<>();
@@ -448,7 +581,9 @@ public final class NativeOperationComparison {
         boolean fastSelectionMapped=true;
         final JSONArray nonForcedOccurrenceClasses=new JSONArray();
         final String commitment;
-        Endpoint(Canonical.Prepared normalized, CanonicalDistance.MultiplicityOrder order, boolean guarded) {
+        Endpoint(Canonical.Prepared normalized, CanonicalDistance.MultiplicityOrder order, boolean guarded, boolean parameterGaps) {
+            this.parameterGaps = parameterGaps;
+            coScoped = order == CanonicalDistance.MultiplicityOrder.COSCOPED;
             guardedCarriers = guarded;
             sourceOrdered = order == CanonicalDistance.MultiplicityOrder.SOURCE_ORDERED;
             sourceGapped = order == CanonicalDistance.MultiplicityOrder.SOURCE_GAPPED;
@@ -456,14 +591,15 @@ public final class NativeOperationComparison {
             supported(normalized.normalizedForms().size()==1,"MULTIPHASE_UNSUPPORTED");
             source=normalized.normalizedForms().get(0);
             supported(source.getTemporalOp()==NormalForm.TemporalOp.NONE && source.getTemporalChildren().isEmpty(),"TEMPORAL_SCOPE_UNSUPPORTED");
-            supported(source.getParams().isEmpty() && source.getInheritedQuantiVars().isEmpty()
+            params = source.getParams();
+            supported((params.isEmpty() || coScoped || parameterGaps || FixedParameterContext.parameterOnly(source)) && source.getInheritedQuantiVars().isEmpty()
                     && source.getPhaseLocalBindingImports().isEmpty(),"PARAMETER_OR_IMPORTED_SCOPE_UNSUPPORTED");
-            qs=source.getMatrixQuantiVars(); supported(sourceOrdered || qs.size()<=MAX_BINDINGS,"BINDER_BUDGET");
+            qs=source.getMatrixQuantiVars(); supported(sourceOrdered || coScoped || qs.size()<=MAX_BINDINGS,"BINDER_BUDGET");
             supported(source.getLocalQuantiVars().size()<=MAX_NODES,"LOCAL_METADATA_BUDGET");
             supported(order != CanonicalDistance.MultiplicityOrder.UNSUPPORTED_MIXED || !normalized.hasMixedMultiplicityPrefix(),
                     "MIXED_MULTIPLICITY_ORDER_UNSUPPORTED");
             closedCalls=ClosedCallEvidence.from(source);
-            boundCalls=BoundCallEvidence.from(source);
+            boundCalls=BoundCallEvidence.forReplay(source);
             fast=CanonicalDistance.prepare(normalized.normalizedForms());comparison=fast.comparisonForms().get(0);
             localOwners=LocalOwnerCorrespondence.check(source,comparison.getMatrixEGraph());
             scopedCalls.addAll(FastLocalPaidScope.checkedCalls(source));
@@ -499,10 +635,20 @@ public final class NativeOperationComparison {
             supported(roots.size()<=2048,"CERTIFICATE_BUDGET");for(var proof:roots)CertificateVerifier.verify(proof);
             constructionRoots.addAll(roots);
             for(var proof:evidence.phaseBinderDescriptors().get(0).automorphisms().generatorCertificates())CertificateVerifier.verify(proof);
-            supported(phase.bindings().size()==qs.size(),"NONPREFIX_BINDING_UNSUPPORTED");
+            supported(phase.bindings().size()==qs.size()+params.size(),"NONPREFIX_BINDING_UNSUPPORTED");
+            certParams = QuotientRepairDistance.diagnosticParameterAtoms(view);
+            require(certParams.size() == params.size(), "Projected parameter coverage");
+            var fastParams = FixedParameterContext.atoms(source);
+            for (int i = 0; i < params.size(); i++) {
+                var binding = phase.bindings().get(i);
+                require(binding.role() == BindingRole.PARAMETER && binding.ordinal() == i
+                        && binding.originalBinding() == params.get(i) && binding.ownerPhase() == -1
+                        && binding.ownerContext().isEmpty() && binding.declaration().dependencies().isEmpty()
+                        && certParams.get(i).tuple().equals(fastParams.get(i).tuple()), "Foreign projected parameter or type");
+            }
             certAtoms=new ArrayList<>(Collections.nCopies(qs.size(),null));
             var canonicalSlots=new HashSet<Integer>();
-            for(int i=0;i<phase.bindings().size();i++) {
+            for(int i=params.size();i<phase.bindings().size();i++) {
                 var binding=phase.bindings().get(i);var d=binding.declaration();
                 supported(binding.role()==BindingRole.MATRIX && binding.ownerPhase()==0 && binding.ownerContext().isEmpty()
                         && d.dependencies().isEmpty(),"BINDING_LAYOUT_UNSUPPORTED");
@@ -526,6 +672,8 @@ public final class NativeOperationComparison {
             projectedCensus(phase.matrix(),new int[]{MAX_NODES},0);
             census(comparison.getMatrixEGraph(),new int[]{MAX_NODES},0,false);
             var ids=new JSONArray();for(var q:qs)ids.put(new JSONArray().put(q.getId()).put(q.getName()).put(q.getBindingPath()).put(q.getExactAlloyType().stableString()));
+            for (var q : params) ids.put(new JSONArray().put("parameter").put(q.getId()).put(q.getName())
+                    .put(q.getBindingPath()).put(q.getExactAlloyType().stableString()));
             commitment=hash(new JSONArray().put(source.getCertificationMatrixEGraph().getSourceOccurrenceLineage()).put(ids)
                     .put(new TreeSet<>(originalVariables.keySet())).toString());
         }
@@ -534,7 +682,7 @@ public final class NativeOperationComparison {
         }
         private void census(EGraphNode n,int[] budget,int depth,boolean original,List<Integer> branch) {
             supported(n!=null && depth<=MAX_DEPTH && --budget[0]>=0,"ENDPOINT_BUDGET");
-            supported(n.getChildren().size()<=64,"CHILD_BUDGET");
+            supported(n.getChildren().size()<=MAX_NODES,"ENDPOINT_BUDGET");
             supported(n.getOpcode()!=EGraphNode.Opcode.REF,"REFERENCE_OR_CALL_UNSUPPORTED");
             if(n.getOpcode()==EGraphNode.Opcode.CALL) {
                 boolean nullary=source.getLocalQuantiVars().isEmpty() && closedCalls.admitsNullary(n,branch);
@@ -597,21 +745,23 @@ public final class NativeOperationComparison {
             if(LocalOwnerCorrespondence.declaration(n)&&n.getOpcode()!=EGraphNode.Opcode.GENERICRELDECL)
                 row.put("structuralDeclaration",localOwners.structuralOrigin(n).evidence());
             if(n.getOpcode()==EGraphNode.Opcode.VARIABLE){var v=originalVariables.get(n.getSourceOccurrenceLineage());
-                var bindings=new ArrayList<>(qs);bindings.addAll(source.getLocalQuantiVars());
+                var bindings=new ArrayList<>(qs);bindings.addAll(params);bindings.addAll(source.getLocalQuantiVars());
                 var owners=bindings.stream().filter(q->q.getName().equals(v.getAlphaName())).toList();require(owners.size()==1,"Original trace owner");var q=owners.get(0);
                 row.put("originalAlpha",v.getAlphaName()).put("originalType",v.getExactAlloyType().stableString())
                         .put("originalOwner",q.getBindingPath()).put("originalSlot",q.getDeBruijnKey());}
             rows.put(row);var cs=FastChainGeometry.children(n);for(int i=0;i<cs.size();i++)traceNodes(cs.get(i),path+"/"+i,paths,rows,budget,depth+1);
         }
+        boolean ownsOuter(String name) { return ordinals.containsKey(name) || params.stream().anyMatch(q -> q.getName().equals(name)); }
         int ordinal(String name) { Integer i=ordinals.get(name); require(i!=null,"Foreign outer variable"); return i; }
         int coordinate(String name) {
+            for (int i = 0; i < params.size(); i++) if (name.equals(params.get(i).getName())) return i;
             int ordinal=ordinal(name);
             // Node.bindingIndex and selected mappings address the binding
             // vector, not the descriptor's independently canonicalized slot.
-            for(int i=0;i<phase.bindings().size();i++)if(phase.bindings().get(i).ordinal()==ordinal)return i;
+            for(int i=params.size();i<phase.bindings().size();i++)if(phase.bindings().get(i).ordinal()==ordinal)return i;
             throw new IllegalArgumentException("Missing original binding vector index");
         }
-        String name(int coordinate) { require(coordinate>=0 && coordinate<phase.bindings().size(),"Foreign binding coordinate");return qs.get(phase.bindings().get(coordinate).ordinal()).getName(); }
+        String name(int coordinate) { require(coordinate>=0 && coordinate<phase.bindings().size(),"Foreign binding coordinate");return coordinate < params.size() ? params.get(coordinate).getName() : qs.get(phase.bindings().get(coordinate).ordinal()).getName(); }
         String name(DeclarationReplay.Atom atom,boolean certified) {
             var originals=certified?certAtoms:fastAtoms;int ordinal=originals.indexOf(atom);require(ordinal>=0,"Foreign declaration atom");return qs.get(ordinal).getName();
         }
@@ -629,14 +779,26 @@ public final class NativeOperationComparison {
         // A whole-subtree insert/delete pays for its descendants in one action.
         void bindDomainGuards(String side, JSONArray fastActions,
                 JSONArray certifiedActions, JSONArray evidence) {
-            var originalSlots = GuardedDomainCarriers.slots(source, sourceOrdered || sourceGapped);
-            for (Object entry : GuardedDomainCarriers.slots(comparison, sourceOrdered || sourceGapped)) {
+            var originalSlots = GuardedDomainCarriers.slots(source, sourceOrdered || sourceGapped || coScoped);
+            for (Object entry : GuardedDomainCarriers.slots(comparison, sourceOrdered || sourceGapped || coScoped)) {
                 var slot = (JSONObject) entry;
+                var issued = originalSlots.getJSONObject(slot.getInt("ordinal"));
+                if (coScoped) {
+                    require(issued.getString("kind").equals(slot.getString("kind"))
+                            && issued.getJSONArray("ownerOrdinals").similar(slot.getJSONArray("ownerOrdinals"))
+                            && issued.getLong("declarationOccurrence") == slot.getLong("declarationOccurrence")
+                            && issued.getLong("variableOccurrence") == slot.getLong("variableOccurrence"),
+                            "Co-scoped projected guard changed its original declaration or owners");
+                }
                 if (!slot.getString("kind").equals("matrix-membership")) continue;
                 var guard = GuardedDomainCarriers.guardAt(comparison, slot);
                 var paths = membershipPaths.get(guard);
                 supported(paths != null && paths.size() == 1, "DECLARATION_GUARD_REPRESENTATION_UNSUPPORTED");
-                var original = GuardedDomainCarriers.guardAt(source, originalSlots.getJSONObject(slot.getInt("ordinal")));
+                var original = GuardedDomainCarriers.guardAt(source, issued);
+                if (coScoped) require(original.getSourceOccurrenceLineage() == guard.getSourceOccurrenceLineage()
+                        && original.getChildren().get(0).getSourceOccurrenceLineage()
+                                == guard.getChildren().get(0).getSourceOccurrenceLineage(),
+                        "Co-scoped guard or owned read changed occurrence");
                 supported(paths.get(0).originalRead() == original.getChildren().get(0), "DECLARATION_GUARD_PROJECTION_UNSUPPORTED");
                 var path = paths.get(0).path();
                 evidence.put(new JSONObject().put("side", side).put("ordinal", slot.getInt("ordinal"))
@@ -673,26 +835,31 @@ public final class NativeOperationComparison {
             if (sourceOrdered || sourceGapped) require(identity(result), "Source binder order changed");
             return result;
         }
-        void checkPresentation(int[] order,List<Integer> base,boolean certified,JSONObject wire) {
+        void checkPresentation(int[] order,List<Integer> base,boolean certified,JSONObject wire,boolean unchanged) {
             var bindings=new ArrayList<Binding>();var identities=new ArrayList<String>();
             for(int original:base) {
                 String name=qs.get(original).getName();int index=coordinate(name);
                 bindings.add(phase.bindings().get(index));
                 identities.add(certified?Integer.toString(index):name);
             }
-            var expected=DeclarationPresentation.evidence(bindings,identities,order);
+            var expected=DeclarationPresentation.evidence(bindings,identities,order,unchanged);
             require(expected.similar(wire),"Substituted typed presentation/source evidence");
         }
         int[] globalPermutation(int[] order, List<Integer> base) {
-            int[] result=new int[qs.size()];for(int i=0;i<result.length;i++)result[coordinate(qs.get(base.get(i)).getName())]=coordinate(qs.get(base.get(order[i])).getName());return result;
+            int[] result=java.util.stream.IntStream.range(0,phase.bindings().size()).toArray();for(int i=0;i<qs.size();i++)result[coordinate(qs.get(base.get(i)).getName())]=coordinate(qs.get(base.get(order[i])).getName());return result;
         }
         void checkGlobalPermutation(JSONArray raw) {
-            int[] p=ints(raw);require(p.length==qs.size(),"Permutation coverage");
+            int[] p=ints(raw);require(p.length==phase.bindings().size(),"Permutation coverage");
             var descriptor=evidence.phaseBinderDescriptors().get(0);var coordinates=evidence.phaseSourceCoordinates().get(0);
             var map=new LinkedHashMap<TypedSlot,TypedSlot>();for(var slot:descriptor.boundContext())map.put(slot,slot);
             var seen=new HashSet<Integer>();
             for(int i=0;i<p.length;i++) {
                 require(p[i]>=0 && p[i]<p.length && seen.add(p[i]),"Nonbijective declaration permutation");
+                if (i < params.size()) {
+                    require(p[i] == i, "Declaration permutation moved a positional parameter");
+                    continue;
+                }
+                require(p[i] >= params.size(), "Declaration permutation captured a parameter");
                 var from=descriptor.coordinates().get(coordinates.get(ordinal(name(i)))).canonicalSlot();
                 var to=descriptor.coordinates().get(coordinates.get(ordinal(name(p[i])))).canonicalSlot();map.put(from,to);
             }
@@ -705,6 +872,12 @@ public final class NativeOperationComparison {
                 var original=originalVariables.get(n.getSourceOccurrenceLineage());require(original!=null,"Missing variable source occurrence");
                 require(original.getExactAlloyType()!=null && original.getExactAlloyType().sameOccurrenceEvidenceAs(n.getExactAlloyType()),"Foreign variable type occurrence");
                 String name=original.getAlphaName();
+                for (int i = 0; i < params.size(); i++) if (params.get(i).getName().equals(name)) {
+                    require(!n.hasComparisonLocalCoordinate() && name.equals(n.getAlphaName())
+                            && params.get(i).getExactAlloyType().sameOccurrenceEvidenceAs(original.getExactAlloyType()),
+                            "Parameter reference captured or retyped");
+                    return "VARIABLE/outer:" + i;
+                }
                 if(ordinals.containsKey(name)) {
                     require(qs.get(ordinal(name)).getExactAlloyType().equals(original.getExactAlloyType()),"Original bound occurrence type");
                     require(!n.hasComparisonLocalCoordinate() && name.equals(n.getAlphaName()),"Outer/local capture");return "VARIABLE/outer:"+coordinate(name);
@@ -809,7 +982,7 @@ public final class NativeOperationComparison {
     }
     private static int projectedCensusSize(Node n,int depth,TraceResources resources) {
         resources.spend(128);
-        supported(n!=null && depth<=MAX_DEPTH && n.children().size()<=64,"PROJECTED_ENDPOINT_BUDGET");
+        supported(n!=null && depth<=MAX_DEPTH && n.children().size()<=MAX_NODES,"PROJECTED_ENDPOINT_BUDGET");
         // Variable identity lives in bindingIndex/lexicalVariable, not payload.
         supported(n.semanticPayload()==null || n.semanticPayload().length()<=16384,"HEAD_BUDGET");
         resources.spend(8L*(n.children().size()+n.certifiedAlternatives().size())
@@ -998,20 +1171,29 @@ public final class NativeOperationComparison {
             }
         }
         paths.put(ap,bp);supported(ac.size()==bc.size(),"ENDPOINT_REPRESENTATION_UNSUPPORTED");
-        if (e.guardedCarriers && (a.getOpcode() == EGraphNode.Opcode.IN || a.getOpcode() == EGraphNode.Opcode.NOT_IN))
+        if ((e.guardedCarriers || e.coScoped) && (a.getOpcode() == EGraphNode.Opcode.IN || a.getOpcode() == EGraphNode.Opcode.NOT_IN))
             e.membershipPaths.computeIfAbsent(a, ignored -> new ArrayList<>()).add(new Endpoint.ProjectedMembership(
                     bp, bc.isEmpty() ? null : bc.get(0).originalVariableSource()));
+        // Index siblings once. The endpoint node budget bounds the wider products, and
+        // equal keys still go through the provenance and deep-twin checks in native order.
+        var classes = new HashMap<String, List<Integer>>();
+        var provenance = new ArrayList<RepeatedOccurrenceGate.Provenance>();
+        if (a.isOrderInsensitive()) {
+            for (int k = 0; k < bc.size(); k++) {
+                classes.computeIfAbsent(ck.get(bp + "/" + k), unused -> new ArrayList<>()).add(k);
+                provenance.add(RepeatedOccurrenceGate.certifiedProvenance(bc.get(k)));
+            }
+            boundary.put("certifiedChildHeads", new JSONArray(bc.stream().map(NativeOperationComparison::certHead).toList()));
+        }
         var used=new HashSet<Integer>();
         for(int i=0;i<ac.size();i++) {
             int j=i;boolean strict=lineageStrict;
             EGraphNode fastChild=e.selectedFastNodes.getOrDefault(ap+"/"+i,ac.get(i));
             if(a.isOrderInsensitive()) {
-                var structural=new ArrayList<String>();var provenance=new ArrayList<RepeatedOccurrenceGate.Provenance>();
-                for(int k=0;k<bc.size();k++){structural.add(ck.get(bp+"/"+k));provenance.add(RepeatedOccurrenceGate.certifiedProvenance(bc.get(k)));}
-                boundary.put("unmappedFastChild",i).put("fastChildHead",e.fastHead(fastChild,ap+"/"+i))
-                        .put("certifiedChildHeads",new JSONArray(bc.stream().map(NativeOperationComparison::certHead).toList()));
-                var pick=RepeatedOccurrenceGate.pick(bc,structural,provenance,fk.get(fastChild),
-                        RepeatedOccurrenceGate.fastProvenance(fastChild),used);
+                String childKey = fk.get(fastChild);
+                boundary.put("unmappedFastChild",i).put("fastChildHead",e.fastHead(fastChild,ap+"/"+i));
+                var pick = RepeatedOccurrenceGate.pickClass(bc, provenance, classes.getOrDefault(childKey, List.of()),
+                        RepeatedOccurrenceGate.fastProvenance(fastChild), used);
                 if(pick.kind()==RepeatedOccurrenceGate.Kind.UNSUPPORTED)
                     supported(false,"ENDPOINT_REPRESENTATION_UNSUPPORTED");
                 if(pick.kind()==RepeatedOccurrenceGate.Kind.AMBIGUOUS)
@@ -1053,9 +1235,9 @@ public final class NativeOperationComparison {
     private static Map<String,String> stringMapping(JSONObject raw) { var m=new TreeMap<String,String>();for(var key:raw.keySet())m.put(key,raw.getString(key));return m; }
     private static Map<String,String> stringValues(JSONObject raw) { var m=new TreeMap<String,String>();for(var key:raw.keySet())m.put(key,String.valueOf(raw.get(key)));return m; }
     private static Map<String,String> coordinateMap(Endpoint a,Endpoint b,Map<String,String> raw) {var m=new TreeMap<String,String>();for(var e:raw.entrySet())m.put(a.name(Integer.parseInt(e.getKey())),b.name(Integer.parseInt(e.getValue())));return m;}
-    private static Map<String,String> certMapping(Endpoint a,Endpoint b,JSONArray raw) {require(raw.length()==a.qs.size(),"Matrix map coverage");var m=new TreeMap<String,String>();int[] values=ints(raw);for(int i=0;i<values.length;i++){require(values[i]>=-1,"Matrix map index");if(values[i]>=0)m.put(a.name(i),b.name(values[i]));}return m;}
-    private static void validateMapping(Endpoint a,Endpoint b,Map<String,String> map) {require(a.ordinals.keySet().containsAll(map.keySet()) && b.ordinals.keySet().containsAll(map.values()) && new HashSet<>(map.values()).size()==map.size(),"Foreign or noninjective binding map");}
-    private static int[] indices(Endpoint a,Endpoint b,Map<String,String> map) {int[] out=new int[a.qs.size()];Arrays.fill(out,-1);for(var e:map.entrySet())out[a.coordinate(e.getKey())]=b.coordinate(e.getValue());return out;}
+    private static Map<String,String> certMapping(Endpoint a,Endpoint b,JSONArray raw) {require(raw.length()==a.phase.bindings().size(),"Matrix map coverage");var m=new TreeMap<String,String>();int[] values=ints(raw);for(int i=0;i<values.length;i++){require(values[i]>=-1,"Matrix map index");if(values[i]>=0)m.put(a.name(i),b.name(values[i]));}return m;}
+    private static void validateMapping(Endpoint a,Endpoint b,Map<String,String> map) {require(map.keySet().stream().allMatch(a::ownsOuter) && map.values().stream().allMatch(b::ownsOuter) && new HashSet<>(map.values()).size()==map.size(),"Foreign or noninjective binding map");}
+    private static int[] indices(Endpoint a,Endpoint b,Map<String,String> map) {int[] out=new int[a.phase.bindings().size()];Arrays.fill(out,-1);for(var e:map.entrySet())out[a.coordinate(e.getKey())]=b.coordinate(e.getValue());return out;}
     private static String hash(String text) {try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
     /** Package-visible check of the complete-Result value/character limits. */
     static void requireReceiptBudget(Object value) {

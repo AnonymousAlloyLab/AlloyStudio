@@ -28,7 +28,9 @@ public final class FastPrefixSourceTest {
         return endpoint(visitor,"p");
     }
     private static Endpoint endpoint(MASGVisitor visitor, String name) {
-        var agent=new IRAgent(visitor.getForest().get(visitor.getForestId(name)));
+        // A prefix test needs the declared binders before predicate extraction.
+        var agent=IRAgent.originalRoot(visitor.getForest().get(visitor.getForestId(name)),
+                is.fivefivefive.CanDis.theory.SemanticProfile.alloyOverflowForbidding());
         agent.computeNormalForm();
         var forms=agent.normalForms();
         var prepared=CanonicalDistance.prepare(forms);

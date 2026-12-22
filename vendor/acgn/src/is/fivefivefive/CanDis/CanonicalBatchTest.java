@@ -393,8 +393,13 @@ public class CanonicalBatchTest {
             FileResult result,
             Path source,
             BatchParityGate gate) {
-        Canonical.Prepared leftCanonical = Canonical.prepare(left);
-        Canonical.Prepared rightCanonical = Canonical.prepare(right);
+        var roots = Canonical.prepareTogether(left,right);
+        Canonical.Prepared leftCanonical = roots.left();
+        Canonical.Prepared rightCanonical = roots.right();
+        result.leftRootRules = roots.leftRules();
+        result.rightRootRules = roots.rightRules();
+        result.jointRootRules = roots.jointRules();
+        result.originalRootWitness = roots.originalWitness();
         result.leftLegacyCanonicalFormSize = Canonical.canonicalFormSize(leftCanonical);
         result.rightLegacyCanonicalFormSize = Canonical.canonicalFormSize(rightCanonical);
         result.legacyCanonicalFormSize = Math.max(
@@ -433,6 +438,18 @@ public class CanonicalBatchTest {
         QuotientRepairDistance.Result quotient = nativeCertified==null
                 ?CanonicalAlloyPipeline.distanceEvaluation(leftExact, rightExact):null;
         result.distance = nativeCertified==null?quotient.distance():nativeCertified.distance();
+        result.leftStructuralKey = leftExact.digest();
+        result.rightStructuralKey = rightExact.digest();
+        if (result.leftStructuralKey.equals(result.rightStructuralKey) != (result.distance==0))
+            throw new IllegalStateException("Joint root key disagrees with structural distance");
+        for (var command : result.commandComparisons) {
+            var scoped = CanonicalAlloyPipeline.commandForms(leftExact,rightExact,command);
+            if (scoped.sameForm() != (result.distance==0 || command.matched()))
+                throw new IllegalStateException("Command equivalence has different normal forms");
+            result.commandForms.add(command.json(result.distance)
+                    .put("leftCanonicalKey",scoped.left().digest())
+                    .put("rightCanonicalKey",scoped.right().digest()));
+        }
         result.quotientTemporalDistance = nativeCertified==null?quotient.temporalDistance():nativeCertified.temporalDistance();
         result.quotientQuantifierDistance = nativeCertified==null?quotient.quantifierDistance():nativeCertified.quantifierDistance();
         result.quotientMatrixDistance = nativeCertified==null?quotient.matrixDistance():nativeCertified.matrixDistance();
@@ -932,7 +949,13 @@ public class CanonicalBatchTest {
         }
         if (result.success()) {
             var decisions=new org.json.JSONArray();
-            for (var command:result.commandComparisons) decisions.put(command.json(result.distance));
+            writer.write("      \"leftRootRules\": "+new org.json.JSONArray(result.leftRootRules)+",\n");
+            writer.write("      \"rightRootRules\": "+new org.json.JSONArray(result.rightRootRules)+",\n");
+            writer.write("      \"originalRootWitness\": "+result.originalRootWitness+",\n");
+            writer.write("      \"jointRootRules\": "+new org.json.JSONArray(result.jointRootRules)+",\n");
+            writer.write("      \"leftStructuralKey\": \""+result.leftStructuralKey+"\",\n");
+            writer.write("      \"rightStructuralKey\": \""+result.rightStructuralKey+"\",\n");
+            for (var command:result.commandForms) decisions.put(command);
             writer.write("      \"commandComparisons\": "+decisions+",\n");
             writer.write("      \"leftPredicate\": \"" + escape(result.leftPredicate) + "\",\n");
             writer.write("      \"rightPredicate\": \"" + escape(result.rightPredicate) + "\",\n");
@@ -1371,6 +1394,11 @@ public class CanonicalBatchTest {
     }
 
     private static class FileResult {
+        List<String> leftRootRules=List.of(), rightRootRules=List.of();
+        boolean originalRootWitness;
+        String leftStructuralKey, rightStructuralKey;
+        List<String> jointRootRules = List.of();
+        List<org.json.JSONObject> commandForms = new ArrayList<>();
         List<is.fivefivefive.CanDis.augmentation.CommandComparison.Decision> commandComparisons = List.of();
         private final String fileName;
         private final String relativePath;
@@ -1447,6 +1475,18 @@ public class CanonicalBatchTest {
 
         private FileResult(Path root, Path file) {
             Path relative = root.relativize(file);
+            // A single-file scan still has the enclosing dataset and label.
+            // Keep unlabeled inputs subject to the incorrect-zero guard.
+            if (relative.toString().isEmpty()) {
+                Path absolute = file.toAbsolutePath().normalize();
+                int n = absolute.getNameCount();
+                relative = absolute.getFileName();
+                if (n >= 3) {
+                    String status = DatasetConventions.normalizeStatusFolder(absolute.getName(n-2).toString());
+                    if (java.util.Set.of("CORRECT","BOTH","OVERCONSTRAINED","UNDERCONSTRAINED").contains(status))
+                        relative = absolute.subpath(n-3,n);
+                }
+            }
             this.fileName = file.getFileName().toString();
             this.relativePath = relative.toString().replace('\\', '/');
             this.problemClass = relative.getNameCount() > 0 ? relative.getName(0).toString() : "";

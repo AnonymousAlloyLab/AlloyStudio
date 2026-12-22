@@ -763,6 +763,66 @@ public final class ExactAlloyType implements Serializable {
                 normalizeColumn(Sig.SIGINT.label)));
     }
 
+    /** Return the module's primitive signature when every product has the same
+     * named column there. A union of different carriers needs separate evidence. */
+    public SigSymbol parserColumnCarrier(int index) {
+        if (kind != Kind.RELATION || parserModuleAuthority == null
+                || index < 0 || index >= relationArity || alternatives.isEmpty()) return null;
+        String name = alternatives.get(0).get(index);
+        for (List<String> product : alternatives) {
+            if (!name.equals(product.get(index))) return null;
+        }
+        for (Sig sig : parserModuleAuthority.getAllReachableUserDefinedSigs()) {
+            if (sig instanceof PrimSig && name.equals(normalizeColumn(sig.label))) {
+                return SigSymbol.fromParser(sig, parserModuleAuthority);
+            }
+        }
+        return null;
+    }
+
+    /** Compute the Analyzer's exact type of ^r, including subsumption between
+     * correlated products of inherited signatures. */
+    public static ExactAlloyType parserCertifiedPositiveClosure(ExactAlloyType edge) {
+        if (edge == null || edge.kind != Kind.RELATION || edge.relationArity != 2
+                || edge.parserModuleAuthority == null) {
+            throw new IllegalArgumentException("Positive closure requires a parser-authenticated binary relation");
+        }
+        if (edge.alternatives.size() == 1) return edge;
+        var signatures = parserSignatures(edge.parserModuleAuthority);
+        Type family = edge.parserProducts(signatures);
+        return from(family.closure(), signatures, edge.parserModuleAuthority);
+    }
+
+    /** Restore the Analyzer's union normal form, dropping correlated products
+     * covered by a more general product of the same family. */
+    public ExactAlloyType parserCanonicalRelationFamily() {
+        if (kind != Kind.RELATION || alternatives.size() < 2) return this;
+        if (parserModuleAuthority == null) throw new IllegalArgumentException("Unbound relation family");
+        var signatures = parserSignatures(parserModuleAuthority);
+        return from(parserProducts(signatures), signatures, parserModuleAuthority);
+    }
+
+    private Type parserProducts(java.util.Set<PrimSig> signatures) {
+        Map<String, PrimSig> columns = new LinkedHashMap<>();
+        for (PrimSig signature : signatures) {
+            String name = normalizeColumn(signature.label);
+            if (columns.putIfAbsent(name, signature) != null) {
+                throw new IllegalArgumentException("Ambiguous primitive column in relation family: " + name);
+            }
+        }
+        Type family = null;
+        for (List<String> tuple : alternatives) {
+            Type product = null;
+            for (String name : tuple) {
+                PrimSig column = columns.get(name);
+                if (column == null) throw new IllegalArgumentException("Missing primitive column " + name);
+                product = product == null ? column.type() : product.product(column.type());
+            }
+            family = family == null ? product : family.unionWithCommonArity(product);
+        }
+        return family;
+    }
+
     /** Exact parser-authenticated type proof for relational converse. */
     public static ExactAlloyType parserCertifiedTranspose(
             ExactAlloyType operand) {
@@ -845,6 +905,47 @@ public final class ExactAlloyType implements Serializable {
         return other != null
                 && parserModuleAuthority != null
                 && parserModuleAuthority == other.parserModuleAuthority;
+    }
+
+    /** The module's universe is the same in every state, including for open actuals. */
+    public boolean hasFixedModuleUniverse() {
+        if (parserModuleAuthority == null) return false;
+        for (Sig sig : parserModuleAuthority.getAllReachableSigs()) {
+            if (sig instanceof PrimSig prim && prim.isVariable != null && prim.parent == Sig.UNIV) return false;
+        }
+        return true;
+    }
+
+    /** Whether every atom in this exact set family belongs to the universe in all states. */
+    public boolean hasStateInvariantUniverseBound() {
+        return fixedUniverseBound(-1);
+    }
+
+    /** Whether this zero-based column of every product remains in the universe across states. */
+    public boolean hasStateInvariantUniverseBound(int column) {
+        if (!isSetFamily(kind) || column < 0 || column >= setFamilyArity(this)) return false;
+        return fixedUniverseBound(column);
+    }
+
+    private boolean fixedUniverseBound(int requiredColumn) {
+        if (parserModuleAuthority == null || !isSetFamily(kind)) return false;
+        if (kind == Kind.INT || kind == Kind.EMPTY_RELATION) return true;
+        boolean mutableTop = false;
+        java.util.Set<String> fixedCarriers = new java.util.HashSet<>();
+        for (Sig sig : parserModuleAuthority.getAllReachableSigs()) {
+            if (!(sig instanceof PrimSig prim) || prim == Sig.UNIV) continue;
+            if (prim.isVariable == null) fixedCarriers.add(normalizeColumn(prim.label));
+            else if (prim.parent == Sig.UNIV) mutableTop = true;
+        }
+        if (!mutableTop) return true;
+        for (var tuple : ancestryAlternatives) {
+            if (requiredColumn >= 0) {
+                if (Collections.disjoint(tuple.get(requiredColumn), fixedCarriers)) return false;
+            } else {
+                for (var column : tuple) if (Collections.disjoint(column, fixedCarriers)) return false;
+            }
+        }
+        return true;
     }
 
     /** Runtime-only check used to bind occurrence evidence to its parser module. */

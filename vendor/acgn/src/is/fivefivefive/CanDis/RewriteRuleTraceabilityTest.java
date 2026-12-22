@@ -15,15 +15,15 @@ public final class RewriteRuleTraceabilityTest {
         if (!assessment.failures().isEmpty()) {
             throw new AssertionError(assessment.render());
         }
-        if (assessment.rules() != 65) {
-            throw new AssertionError("Expected 65 governed rule families, found "
+        if (assessment.rules() != 69) {
+            throw new AssertionError("Expected 69 governed rule families, found "
                     + assessment.rules());
         }
         if (assessment.baselineRules() != 24) {
             throw new AssertionError("Expected 24 bootstrap rules, found "
                     + assessment.baselineRules());
         }
-        System.out.println("RewriteRuleTraceabilityTest passed: 65 rule families, "
+        System.out.println("RewriteRuleTraceabilityTest passed: 69 rule families, "
                 + "24 bootstrap rules, 0 correspondence failures");
     }
 }

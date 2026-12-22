@@ -11,9 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AcgnPerformanceTests(unittest.TestCase):
-    def test_v35_declaration_replay_and_parallel_translation(self):
+    def test_v38_declaration_replay_and_parallel_translation(self):
         source = ROOT / 'vendor/acgn/src'
         controls = {
+            'is.fivefivefive.CanDis.CallOperandReplayTest': 'CallOperandReplayTest passed',
+            'is.fivefivefive.CanDis.RelationalAlgebraTest': 'RelationalAlgebraTest passed',
             'is.fivefivefive.CanDis.CallAuthorityTransitionsRegressionTest':
                 'occurrences=91 rejections=441',
             'is.fivefivefive.CanDis.GuardedDomainCarriersTest': 'Guarded domain carrier checks passed:',
@@ -22,7 +24,7 @@ class AcgnPerformanceTests(unittest.TestCase):
             'is.fivefivefive.ACGN.learn.RewarderConcurrencyTest':
                 '16 workers, 32 reward assertions passed; unrelated solver probes=0',
         }
-        with tempfile.TemporaryDirectory(prefix='acgn-v35-controls-') as directory:
+        with tempfile.TemporaryDirectory(prefix='acgn-v38-controls-') as directory:
             dependencies = runtime_classpath(ROOT)
             subprocess.run(['javac', '-J-Xmx256m', '-J-XX:ActiveProcessorCount=2',
                             '--release', '17', '-encoding', 'UTF-8', '-cp', dependencies,

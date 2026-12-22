@@ -75,10 +75,11 @@ public final class BoundCallPaidReplayTest {
         var local=prepare(base+"pred a {all x:A | x in x.r implies (one y:A | x in f[y,x])}","a","b");
         check(supports(local.a.normalizedForms())&&!FastLocalPaidScope.checkedCalls(local.a.normalizedForms().get(0)).isEmpty(),"retained source-linked local argument, not a free outer link");callPremises(local.a,1);
         for(var direction:List.of(local,local.reverse())){var nativeResult=NativeOperationComparison.compare(direction.a,direction.b,CanonicalAlloyPipeline.prepare(direction.a),CanonicalAlloyPipeline.prepare(direction.b));check(nativeResult.status()==NativeOperationComparison.Status.MATCHED,"local call independently replayed in original owner");}
+        boolean measured = CanonicalDistance.VERSION.equals("typed-fast-distance-v38-selected-temporal-references");
         for (var control : List.of(
                 Map.entry("pred a {all x:A | all y:A | x in f[x+y,y]}", 9),
                 Map.entry("pred a {all x:A | x in f[f[x,x],x]}", 8),
-                Map.entry("pred a[z:A] {all x:A | x in f[x,z]}", 0))) {
+                Map.entry("pred a[z:A] {all x:A | x in f[x,z]}", measured ? 0 : 9))) {
             var q = prepare(base+control.getKey(), "a", "b");
             check(!supports(q.a.normalizedForms()), "outside paid prefix helper: "+control.getKey());
             var result = NativeOperationComparison.compare(q.a, q.b, CanonicalAlloyPipeline.prepare(q.a), CanonicalAlloyPipeline.prepare(q.b));

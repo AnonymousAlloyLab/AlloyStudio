@@ -58,7 +58,7 @@ public final class SourceOriginProbe {
         return graph;
     }
     static Canonical.Prepared prepare(String source, boolean eraseOrigins) throws Exception {
-        return Canonical.prepare(graph(source, eraseOrigins));
+        return Canonical.prepareIndependent(graph(source, eraseOrigins));
     }
     public static void main(String[] args) throws Exception {
         String source = new String(System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -164,7 +164,7 @@ class SourceOriginMetadataTests(unittest.TestCase):
             self.assertEqual(self.span(source, node), 'some ' + child['name'])
 
     def test_identical_joins_under_distinct_parents_keep_each_leaf_occurrence(self):
-        source = 'sig A { r: set A }\npred p { some A.r or lone A.r }'
+        source = 'sig A { r: set A }\npred p { one A.r or lone A.r }'
         result = self.probe(source)
         joins = [node for node in result['nodes'] if node['opcode'] == 'JOIN']
         self.assertEqual(len(joins), 2)
@@ -176,10 +176,10 @@ class SourceOriginMetadataTests(unittest.TestCase):
                 child = next(node for node in result['nodes'] if node['path'] == join['path'] + f'.child[{offset}]')
                 self.assertEqual(self.span(source, child), text)
                 self.assertEqual(child['origin']['x'], join['origin']['x'] + offset * 2)
-        self.assertEqual(starts, {15, 27})
+        self.assertEqual(starts, {14, 26})
 
     def test_alpha_renamed_variables_keep_separate_use_sites(self):
-        source = 'sig A { r: set A }\npred p { all x: A | x.r = r.x }'
+        source = 'sig A { r: set A }\npred p { all x: A | x.r = r.x.r }'
         result = self.probe(source)
         variables = [node for node in result['nodes'] if node['opcode'] == 'VARIABLE']
         self.assertEqual(len(variables), 2)
@@ -223,13 +223,13 @@ class SourceOriginMetadataTests(unittest.TestCase):
         self.assertIn('some B', [self.span(source, node) for node in some])
 
     def test_lifted_binding_remembers_its_quantifier_context(self):
-        source = 'sig A { r: set A }\npred p { all x: A | some x.r }'
+        source = 'sig A { r: set A }\npred p { all x: A | some x.r.r }'
         result = self.probe(source)
         self.assertEqual(len(result['bindings']), 1, result)
-        self.assertEqual(self.span(source, result['bindings'][0]), 'all x: A | some x.r')
+        self.assertEqual(self.span(source, result['bindings'][0]), 'all x: A | some x.r.r')
 
     def test_merged_bindings_do_not_inherit_an_arbitrary_first_span(self):
-        source = 'sig A { r: set A }\npred p { (all x: A | some x.r) and (all y: A | no y.r) }'
+        source = 'sig A { r: set A }\npred p { (all x: A | some x.r.r) and (all y: A | no y.r.r) }'
         result = self.probe(source)
         self.assertEqual(len(result['bindings']), 1, result)
         self.assertIsNone(result['bindings'][0]['origin'])

@@ -21,7 +21,8 @@ public final class FastLocalPaidScopeTest {
     }
     private static List<NormalForm> prepare(edu.mit.csail.sdg.parser.CompModule m,String name) {
         var v=new MASGVisitor(new GlobalVariables(),Set.of(name),m);v.visit(new ModelUnit(null,m),null);
-        var a=new IRAgent(v.getForest().get(v.getForestId(name)));a.computeNormalForm();
+        var a=IRAgent.originalRoot(v.getForest().get(v.getForestId(name)),
+                is.fivefivefive.CanDis.theory.SemanticProfile.alloyOverflowForbidding());a.computeNormalForm();
         var result=List.copyOf(a.normalForms());result.forEach(NormalForm::freezeForCertification);return result;
     }
     private static void field(Object target,String name,Object value) {

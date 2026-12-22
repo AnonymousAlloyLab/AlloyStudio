@@ -16,17 +16,28 @@ public final class PreparedOrbitCacheTest {
     private static Object field(Object o,String name)throws Exception {
         var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
     }
-    private static Canonical.Prepared[] pair()throws Exception {
+    private static Canonical.Prepared[] pair(boolean offDiagonal)throws Exception {
+        String p = "all x,y:A | x->y in r" + (offDiagonal ? " or x=y" : "");
+        String q = "all y,x:A | y->x in r" + (offDiagonal ? " or y=x" : "");
         var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,
-                // Tuple membership keeps both slots live for the cached permutation and budget checks.
-                "sig A { r: set A } pred p { all x,y:A | x->y in r } pred q { all y,x:A | y->x in r }");
+                "sig A { r: set A } pred p { "+p+" } pred q { "+q+" }");
         var visitor=new MASGVisitor(new GlobalVariables(),Set.of("p","q"),module);
         visitor.visit(new ModelUnit(null,module),null);
         return new Canonical.Prepared[]{Canonical.prepare(visitor.getForest().get(visitor.getForestId("p"))),
                 Canonical.prepare(visitor.getForest().get(visitor.getForestId("q")))};
     }
     @SuppressWarnings("unchecked") public static void main(String[] args)throws Exception {
-        var pair=pair();var foreign=pair();
+        // The completeness law eliminates the two binders in the original example.
+        var complete=pair(false);
+        check(Canonical.evaluateWithTrace(complete[0],complete[1]).distance()==0,"complete relation agrees");
+        for (var endpoint : complete) {
+            check(endpoint.predicateRules().stream().anyMatch(rule -> rule.startsWith("RANKED:complete:")),
+                    "complete relation must use the predicate rewrite");
+            var metadata=field(field(endpoint,"delegate"),"metadata");
+            check(((Map<?,?>)field(metadata,"groupedOrders")).isEmpty(),"eliminated binders need no orbit");
+        }
+        // Exempt diagonal tuples so both slots survive default normalization.
+        var pair=pair(true);var foreign=pair(true);
         for(int d=0;d<2;d++) {
             var left=pair[d];var right=pair[1-d];
             var first=Canonical.evaluateWithTrace(left,right);
@@ -40,6 +51,7 @@ public final class PreparedOrbitCacheTest {
             var form=(NormalForm)cache.keySet().iterator().next();
             var source=(NormalForm)((Map<?,?>)field(metadata,"originals")).get(form);
             var bindings=(List<QuantiVar>)field(entry,"bindings");
+            check(bindings.size()==2,"the off-diagonal fixture retains both binders");
             var method=metadata.getClass().getDeclaredMethod("groupedOrders",NormalForm.class,List.class);
             method.setAccessible(true);
             var orders=(List<int[]>)method.invoke(metadata,form,bindings);

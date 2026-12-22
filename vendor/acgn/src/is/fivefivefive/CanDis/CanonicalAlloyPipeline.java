@@ -39,7 +39,7 @@ import is.fivefivefive.CanDis.augmentation.EquivalenceAugmenter;
  * diagnostic baseline.
  */
 public final class CanonicalAlloyPipeline {
-    public static final String PIPELINE_VERSION = "canonical-alloy-pipeline-v42-guarded-image-membership";
+    public static final String PIPELINE_VERSION = "canonical-alloy-pipeline-v46-predicate-rules";
     public static final String MEASUREMENT_PROJECTION_VERSION = RepairProjection.VERSION;
     public static final String REPRESENTATIVE_TED_VERSION =
             CanonicalRepresentativeTreeDistance.VERSION;
@@ -52,6 +52,36 @@ public final class CanonicalAlloyPipeline {
     public static List<CommandComparison.Decision> compareSourceCommands(
             edu.mit.csail.sdg.parser.CompModule module, String leftPredicate, String rightPredicate) {
         return CommandComparison.compare(module, leftPredicate, rightPredicate);
+    }
+
+    /** Two real normalized endpoint values in the selected proof context. */
+    public record NormalizedPair(Prepared left, Prepared right) {
+        public boolean sameForm() {
+            return left.canonicalObservation().equivalentTo(right.canonicalObservation());
+        }
+    }
+
+    /** Canonicalize under a particular fixed check. No result escapes this call
+     * into the graph-only repair geometry. Each command hit has passed Alloy replay. */
+    public static NormalizedPair normalizeForCommand(Multigraph left, Multigraph right, int ordinal) {
+        if (!(left instanceof is.fivefivefive.ACGN.visitor.MASGVisitor.PredicateGraph a)
+                || !(right instanceof is.fivefivefive.ACGN.visitor.MASGVisitor.PredicateGraph b)
+                || a.module == null || a.module != b.module)
+            throw new IllegalArgumentException("Expected two predicates from one resolved module");
+        var command = compareSourceCommands(a.module,a.source.label.replaceFirst("^this/",""),
+                b.source.label.replaceFirst("^this/","")).stream().filter(d -> d.ordinal()==ordinal)
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("No common check at ordinal "+ordinal));
+        var roots = Canonical.prepareTogether(left,right);
+        return commandForms(prepare(roots.left()),prepare(roots.right()),command);
+    }
+
+    static NormalizedPair commandForms(Prepared left, Prepared right, CommandComparison.Decision command) {
+        requirePrepared(left,right);
+        if (!command.matched()) return new NormalizedPair(left,right);
+        int cmp = Integer.compare(left.repairObservationSize(),right.repairObservationSize());
+        if (cmp == 0) cmp = left.stableForm().compareTo(right.stableForm());
+        var representative = cmp <= 0 ? left : right;
+        return new NormalizedPair(representative,representative);
     }
 
     /** Fixed-profile compatibility mode used by the historical experiment geometry. */
@@ -185,6 +215,11 @@ public final class CanonicalAlloyPipeline {
      * Primary fast repair metric. Its geometry is specified by CanonicalDistance;
      * its kernel guard is an in-process consistency check, not independent replay.
      */
+    static boolean originalRootsMatch(Prepared left, Prepared right) {
+        return (left.original != null || right.original != null)
+                && left.originalRoot().sameRepairEndpoint(right.originalRoot()) && !left.sameRepairEndpoint(right);
+    }
+
     public static int distance(Prepared left, Prepared right) {
         return distanceEvaluation(left, right).distance();
     }
@@ -193,10 +228,13 @@ public final class CanonicalAlloyPipeline {
             Prepared left,
             Prepared right) {
         requirePrepared(left, right);
+        if (originalRootsMatch(left,right)) {
+            left = left.originalRoot();
+            right = right.originalRoot();
+        }
         QuotientRepairDistance.Result result = QuotientRepairDistance.evaluate(
                 left.repairView, right.repairView);
-        if (left.observation.equivalentTo(right.observation)
-                != (result.distance() == 0)) {
+        if (left.sameRepairEndpoint(right) != (result.distance() == 0)) {
             throw new IllegalStateException(
                     "Repair-view and canonical-observation equality disagree");
         }
@@ -299,6 +337,8 @@ public final class CanonicalAlloyPipeline {
             IndependentCertificateVerifier.Policy policy) throws IOException {
         requirePrepared(left, right);
         Objects.requireNonNull(policy, "policy");
+        if (originalRootsMatch(left,right))
+            throw new IllegalStateException("Standalone export requires the selected original root constructions");
         CertificateExportSession leftSession = requireExportSession(left);
         CertificateExportSession rightSession = requireExportSession(right);
         if (!policy.expectedVerifierSha256().equals(
@@ -345,7 +385,9 @@ public final class CanonicalAlloyPipeline {
                         "Zero repair distance lacks independently replayed equality: "
                                 + pair.code() + ": " + pair.detail());
             }
-            if (metric.distance() != 0 && pair.verified()) {
+            // The standalone PAIR evidence observes the bodies. An edit to an unused
+            // predicate parameter can leave those bodies equal at positive repair cost.
+            if (metric.distance() != 0 && pair.verified() && left.repairView.hasSameParameterSignature(right.repairView)) {
                 throw new IllegalStateException(
                         "Independent replay proves one kernel but the repair distance is nonzero");
             }
@@ -452,10 +494,13 @@ public final class CanonicalAlloyPipeline {
         private final long observationNanos;
         private final long repairProjectionNanos;
         private final CertificateExportSession exportSession;
+        private final Prepared original;
+        Prepared originalRoot() { return original == null ? this : original; }
 
         private Prepared(
                 Canonical.Prepared normalized,
                 TheoryAlloyAdapter.Result result) {
+            original = normalized.originalRoot() == normalized ? null : prepare(normalized.originalRoot());
             semanticArtifact = result.semanticArtifact();
             semanticProfile = normalized.semanticProfile();
             if (!semanticProfile.equals(semanticArtifact.semanticProfile())) {
@@ -483,6 +528,7 @@ public final class CanonicalAlloyPipeline {
         }
 
         private Prepared(Prepared source) {
+            original = source.original == null ? null : source.original.compactForComparison();
             semanticArtifact = null;
             semanticProfile = source.semanticProfile;
             observation = source.observation;
@@ -621,6 +667,11 @@ public final class CanonicalAlloyPipeline {
             }
             requirePrepared(this, other);
             return observation.equivalentTo(other.observation);
+        }
+
+        /** Zero-repair equality includes the ordered external predicate signature. */
+        private boolean sameRepairEndpoint(Prepared other) {
+            return equivalentTo(other) && repairView.hasSameParameterSignature(other.repairView);
         }
     }
 }

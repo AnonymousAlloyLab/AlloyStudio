@@ -106,11 +106,11 @@ class SourceLocationTests(unittest.TestCase):
         self.assertEqual(self.snippets(operation, source), ["no /* repeated no A */ A"])
 
     def test_tabs_crlf_and_supplementary_unicode_use_utf16(self):
-        learner = "// 😀 no A\r\n\t/* 😀 */\tno A.r"
-        operation, source = self.only_operation(learner, "some A.r", environment=ENVIRONMENT.replace("\n", "\r\n"))
-        self.assertEqual(self.snippets(operation, source), ["no A.r"])
+        learner = "// 😀 no A\r\n\t/* 😀 */\tno (A + A).r"
+        operation, source = self.only_operation(learner, "some (A + A).r", environment=ENVIRONMENT.replace("\n", "\r\n"))
+        self.assertEqual(self.snippets(operation, source), ["no (A + A).r"])
         span = operation["sourceLocation"]["ranges"][0]
-        self.assertEqual(span["start"], utf16_length(source[:source.rindex("no A.r")]))
+        self.assertEqual(span["start"], utf16_length(source[:source.rindex("no (A + A).r")]))
 
     def test_repeated_expression_selects_normalizations_retained_occurrence(self):
         operation, source = self.only_operation("some A and some A", "no A")
@@ -127,9 +127,9 @@ class SourceLocationTests(unittest.TestCase):
 
     def test_repeated_leaves_follow_selected_branch_after_canonical_reordering(self):
         for learner, reference, selected in (
-                ("some A.r or lone A.r", "some A.r or lone r.A", "lone"),
-                ("lone A.r or some A.r", "lone r.A or some A.r", "lone"),
-                ("some A.r or lone A.r", "some r.A or lone A.r", "some")):
+                ("one A.r or lone A.r", "one A.r or lone r.A", "lone"),
+                ("lone A.r or one A.r", "lone r.A or one A.r", "lone"),
+                ("one A.r or lone A.r", "one r.A or lone A.r", "one")):
             with self.subTest(learner=learner, selected=selected):
                 result, source = self.compare(learner, reference)
                 self.assertEqual(result["distance"], 2)
@@ -189,7 +189,7 @@ class SourceLocationTests(unittest.TestCase):
             self.assertNotIn("replacementOperator", operation)
 
     def test_wide_dependent_multiplicity_edit_locates_its_original_declaration(self):
-        # The v3.5 Fast route identifies each owner through its predecessor.
+        # The Fast route identifies each owner through its predecessor.
         # v3 paid two extra matrix edits when only this declaration changed.
         def body(names, last_cardinality):
             cards = ['set', 'lone', 'set', 'lone', 'set', 'lone', last_cardinality]
@@ -224,13 +224,13 @@ class SourceLocationTests(unittest.TestCase):
         self.assertEqual(operation["canonicalLocation"]["ranges"][0]["start"], 34)
 
     def test_deleted_repeated_leaves_keep_their_original_occurrence(self):
-        result, source = self.compare("some A.r or lone A.r", "lone A.r")
+        result, source = self.compare("one A.r or lone A.r", "lone A.r")
         leaves = [operation for operation in result["operations"]
                   if operation["kind"] == "delete" and operation.get("sourceTerm") == "A"]
         self.assertEqual(len(leaves), 2)
         self.assertTrue(all(operation["sourceLocation"]["precision"] == "node" for operation in leaves))
         self.assertEqual({operation["sourceLocation"]["ranges"][0]["start"] for operation in leaves},
-                         {source.index("some A.r") + 5, source.index("lone A.r") + 5})
+                         {source.index("one A.r") + 4, source.index("lone A.r") + 5})
         self.assertEqual(len({operation["canonicalLocation"]["ranges"][0]["start"] for operation in leaves}), 2)
 
     def test_nested_grouping_does_not_invent_ambiguity(self):
@@ -239,16 +239,16 @@ class SourceLocationTests(unittest.TestCase):
         self.assertEqual(self.snippets(operation, source), ["no A"])
 
     def test_binding_header_is_located_without_body_or_declaration(self):
-        operation, source = self.only_operation("all x: A | some x.r", "some x: A | some x.r")
+        operation, source = self.only_operation("all x: A | some x.r.r", "some x: A | some x.r.r")
         self.assertEqual(operation["component"], "quantifier")
         self.assertEqual(self.snippets(operation, source), ["all x: A"])
 
     def test_relational_comparison_uses_original_expression(self):
-        result, source = self.compare("A.r in A", "A.r = A")
+        result, source = self.compare("A.r in A.r.r", "A.r = A.r.r")
         related = [operation for operation in result["operations"] if operation.get("sourceOperator") == "in"]
         self.assertTrue(related)
         for operation in related:
-            self.assertEqual(self.snippets(operation, source), ["A.r in A"])
+            self.assertEqual(self.snippets(operation, source), ["A.r in A.r.r"])
 
     def test_called_helper_body_is_not_a_candidate(self):
         environment = ENVIRONMENT + "pred helper { no A }\npred other { some A }\n"
@@ -298,14 +298,25 @@ class SourceLocationTests(unittest.TestCase):
     def test_canonical_operator_fragment_matches_printed_form(self):
         result, _ = self.compare("no A.r", "some A.r")
         operation = result["operations"][0]
+        # The whole-predicate rewrite synthesizes "no r". It has a canonical
+        # span but no exact occurrence in the original learner body.
+        self.assertEqual(operation["sourceLocation"]["status"], "unavailable")
         location = operation["canonicalLocation"]
         self.assertEqual(location["precision"], "node")
         self.assertEqual(location["status"], "located")
         span = location["ranges"][0]
-        self.assertEqual(utf16_slice(result["canonicalForm"][span["formIndex"]], span["start"], span["end"]), "(NO (A . r))")
+        self.assertEqual(utf16_slice(result["canonicalForm"][span["formIndex"]], span["start"], span["end"]), "(NO r)")
+
+    def test_complete_relation_rewrite_keeps_generated_nodes_distinct_from_source(self):
+        result, _ = self.compare("all x,y:A | x->y in r", "no r")
+        self.assertEqual(result["breakdown"], {"matrix": 4, "quantifier": 0, "temporal": 0})
+        self.assertEqual(len(result["operations"]), 4)
+        for op in result["operations"]:
+            self.assertEqual(op["canonicalLocation"]["precision"], "node")
+            self.assertEqual(op["sourceLocation"]["precision"], "related")
 
     def test_canonical_binding_fragment_matches_printed_form(self):
-        result, _ = self.compare("all x:A | some x.r", "some x:A | some x.r")
+        result, _ = self.compare("all x:A | some x.r.r", "some x:A | some x.r.r")
         location = result["operations"][0]["canonicalLocation"]
         self.assertEqual(location["precision"], "node")
         span = location["ranges"][0]

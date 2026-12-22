@@ -8,6 +8,8 @@ import edu.mit.csail.sdg.ast.Func;
 import edu.mit.csail.sdg.ast.Sig;
 import edu.mit.csail.sdg.parser.CompModule;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import is.fivefivefive.CanDis.augmentation.rules.PredicateNormalizer;
 import java.util.List;
 import java.util.stream.Collectors;
 import parser.ast.visitor.GenericVisitor;
@@ -27,7 +29,22 @@ public class ModelUnit extends Node {
   protected List<Run> runCmdList;
   protected List<Check> checkCmdList;
 
+  private final transient IdentityHashMap<Predicate,Func> sources = new IdentityHashMap<>();
+
+  public final Func original(Predicate declaration) {
+    return sources == null ? null : sources.get(declaration);
+  }
+
   public ModelUnit(Node parent, CompModule module) {
+    this(parent, module, null);
+  }
+
+  /** A separate tree and distinct binding session for a proof-checked body. */
+  public static ModelUnit normalized(PredicateNormalizer.Replacement replacement) {
+    return new ModelUnit(null, replacement.module, replacement);
+  }
+
+  private ModelUnit(Node parent, CompModule module, PredicateNormalizer.Replacement replacement) {
     super(parent, new ResolvedCallOrigins(parent));
     this.parserModule = module;
     addToNodeMap(module, this);
@@ -38,7 +55,14 @@ public class ModelUnit extends Node {
     this.funDeclList = new ArrayList<>();
     for (Func func : module.getAllFunc()) {
       if (func.isPred) {
-        predDeclList.add(new Predicate(this, func));
+        Func selected = func;
+        if (replacement != null && func == replacement.source) {
+          selected = new Func(func.pos, func.isPrivate, func.labelPos, func.label,
+              func.decls, null, replacement.body);
+        }
+        Predicate predicate = new Predicate(this, selected);
+        predDeclList.add(predicate);
+        if (replacement == null && func.count() == 0) sources.put(predicate,func);
       } else {
         funDeclList.add(new Function(this, func));
       }
@@ -65,7 +89,7 @@ public class ModelUnit extends Node {
     children.addAll(assertDeclList);
     children.addAll(runCmdList);
     children.addAll(checkCmdList);
-    ((ResolvedCallOrigins) getNodeMap()).seal();
+    ((ResolvedCallOrigins) getNodeMap()).seal(module);
   }
 
   public ModelUnit(Node parent) {

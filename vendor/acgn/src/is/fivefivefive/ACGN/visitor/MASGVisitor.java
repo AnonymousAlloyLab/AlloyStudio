@@ -137,6 +137,26 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
     private final Map<String, ImportedModuleDescriptor> importedModules = new HashMap<>();
     private String moduleIdentity = "this";
     private CompModule parserModule;
+
+    private List<PredicateGraph> predicateRoots = new ArrayList<>();
+
+    /** Only graphs built from original, resolved, nullary predicates carry this context. */
+    public static final class PredicateGraph extends Multigraph {
+        public final transient CompModule module;
+        public final transient edu.mit.csail.sdg.ast.Func source;
+        private final transient List<PredicateGraph> roots;
+        public List<PredicateGraph> roots() {
+            return roots == null ? List.of() : Collections.unmodifiableList(roots);
+        }
+        private PredicateGraph(AugmentedNode root, GlobalVariables globals, CompModule module,
+                               edu.mit.csail.sdg.ast.Func source, List<PredicateGraph> roots) {
+            super(root, globals);
+            this.module = module;
+            this.source = source;
+            this.roots = roots;
+            roots.add(this);
+        }
+    }
     private long nextCallOccurrenceId;
     private long callOccurrences;
     private long callsContainingCalls;
@@ -342,6 +362,7 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         validatedCallVisits = 0;
         callVisitCaptures.clear();
         nextCallOccurrenceId = 0;
+        predicateRoots = new ArrayList<>();
         indexReachableGlobalRelations();
         indexCallableDeclarations(n);
         AugmentedNode mu = new AugmentedNode(0, 1);
@@ -521,7 +542,10 @@ public class MASGVisitor implements GenericVisitor<AugmentedNode, ScopeTreeNode>
         callableTargets.put(callable.key(), predSymbol);
         // System.out.println("Visiting predicate: " + predName + " with symbol: " + predSymbol + " into uniqueNode. ");
         aame.addSymbol(predName, predSymbol);
-        Multigraph predGraph = new Multigraph(predNode, globalVariables);
+        var original = n instanceof Predicate p && n.getParent() instanceof ModelUnit unit
+                && unit.wasParsedFrom(parserModule) ? unit.original(p) : null;
+        Multigraph predGraph = original == null ? new Multigraph(predNode,globalVariables)
+                : new PredicateGraph(predNode,globalVariables,parserModule,original,predicateRoots);
         forest.put(numPredicates, predGraph);
         // localSymbols.put(predGraph, new HashSet<Symbol>());
         ScopeTreeNode subscope = new ScopeTreeNode(scopeNodeId, rootScope, predGraph);

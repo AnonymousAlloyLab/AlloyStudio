@@ -1400,7 +1400,11 @@ public final class EGraphSaturationTest {
         assertEquals(Opcode.IN, syntheticOneInNone.getOpcode(),
                 "a synthetic ONE label is not a nonemptiness certificate");
 
-        EGraphNode inUniv = node(Opcode.IN, false, false, variable("inUnivX"), global("univ"));
+        EGraphNode unchecked = node(Opcode.IN, false, false, variable("unchecked"), global("univ"));
+        unchecked.saturate();
+        assertEquals(Opcode.IN, unchecked.getOpcode(), "a free variable may come from a different temporal state");
+        EGraphNode inUnivX = fixedUniverseVariable("inUnivX");
+        EGraphNode inUniv = node(Opcode.IN, false, false, inUnivX, global("univ"));
         inUniv.saturate();
         assertEquals(Opcode.CONSTANT, inUniv.getOpcode(), "x in univ must collapse to true");
         assertEquals("true", inUniv.getSourceName(), "x in univ must collapse to true");
@@ -1410,8 +1414,9 @@ public final class EGraphSaturationTest {
         userNone.saturate();
         assertEquals(Opcode.SOME, userNone.getOpcode(),
                 "a user signature named None must not become the empty relation");
+        EGraphNode userUnivX = fixedUniverseVariable("userUnivX");
         EGraphNode userUniv = node(
-                Opcode.IN, false, false, variable("userUnivX"), global("Univ"));
+                Opcode.IN, false, false, userUnivX, global("Univ"));
         userUniv.saturate();
         assertEquals(Opcode.IN, userUniv.getOpcode(),
                 "a user signature named Univ must not become the universal relation");
@@ -1434,6 +1439,20 @@ public final class EGraphSaturationTest {
         assertEquals(SigSymbol.BUILTIN_NONE_IDENTITY,
                 selfDifference.getSemanticIdentity(),
                 "R - R must carry authenticated empty-relation identity");
+    }
+
+    private static EGraphNode fixedUniverseVariable(String name) {
+        ExactAlloyType fixedType;
+        try {
+            var module = edu.mit.csail.sdg.parser.CompUtil.parseEverything_fromString(
+                    edu.mit.csail.sdg.alloy4.A4Reporter.NOP, "sig Stable {}");
+            fixedType = ExactAlloyType.fromParser(module.getAllReachableUserDefinedSigs().get(0).type(), module);
+        } catch (edu.mit.csail.sdg.alloy4.Err failure) {
+            throw new AssertionError("fixed-universe parser fixture", failure);
+        }
+        EGraphNode result = variable(name);
+        result.setExactAlloyType(fixedType);
+        return result;
     }
 
     private static void testReservedSetIdentityRequiresAuthority() {
@@ -1467,7 +1486,7 @@ public final class EGraphSaturationTest {
         spellingOnly.setSourceType("Signature");
         spellingOnly.setExactAlloyType(ExactAlloyType.unaryRelation("univ"));
         EGraphNode unprovedMembership = node(
-                Opcode.IN, false, false, variable("unprovedUnivX"), spellingOnly);
+                Opcode.IN, false, false, fixedUniverseVariable("unprovedUnivX"), spellingOnly);
         unprovedMembership.saturate();
         assertEquals(Opcode.IN, unprovedMembership.getOpcode(),
                 "reserved spelling without factory authority must remain explicit");
@@ -1475,7 +1494,7 @@ public final class EGraphSaturationTest {
         NormalForm unprovedForm = new NormalForm();
         unprovedForm.addEClass(node(
                 Opcode.IN, false, false,
-                variable("unprovedNormalFormUnivX"), spellingOnly));
+                fixedUniverseVariable("unprovedNormalFormUnivX"), spellingOnly));
         unprovedForm.normalize();
         assertEquals(Opcode.IN, unprovedForm.getMatrixEGraph().getOpcode(),
                 "NormalForm must not trust a reserved spelling without authority");
@@ -1487,7 +1506,7 @@ public final class EGraphSaturationTest {
                 SemanticProfile.alloyOverflowForbidding());
         EGraphNode authenticatedMembership = node(
                 Opcode.IN, false, false,
-                variable("authenticatedUnivX"), authenticUniv);
+                fixedUniverseVariable("authenticatedUnivX"), authenticUniv);
         authenticatedMembership.saturate();
         assertEquals(Opcode.CONSTANT, authenticatedMembership.getOpcode(),
                 "the dedicated built-in factory must retain the valid subset law");

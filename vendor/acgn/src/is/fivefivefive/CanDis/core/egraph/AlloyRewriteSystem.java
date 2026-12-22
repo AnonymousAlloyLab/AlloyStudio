@@ -15,7 +15,7 @@ import is.fivefivefive.CanDis.theory.LeanVerifiedRewrite;
 /** Shared, terminating orientation of the Alloy equivalences used by the baselines. */
 final class AlloyRewriteSystem {
     static final int MAX_ITERATIONS = 32;
-    static final String RULE_SET_VERSION = "canonical-equivalences-v3-explicit-laws";
+    static final String RULE_SET_VERSION = "canonical-equivalences-v5-predicate-rules";
     private static final List<String> RULE_NAMES = List.of(
             "operator aliases",
             "NOOP elimination",
@@ -76,10 +76,10 @@ final class AlloyRewriteSystem {
     }
 
     private static Pass rewriteOnce(AlloyTerm input, ArityMode arityMode, boolean slotOrdering) {
-        Counter counter = new Counter(slotOrdering);
+        Counter counter = new Counter(slotOrdering, input.parserSession());
         AlloyTerm output = rewriteTree(
                 input, counter, arityMode, Collections.emptyMap());
-        return new Pass(output, counter.changes);
+        return new Pass(output.inSession(counter.session), counter.changes);
     }
 
     private static AlloyTerm rewriteTree(
@@ -110,7 +110,7 @@ final class AlloyRewriteSystem {
             childChanged |= rewritten != child;
         }
         AlloyTerm current = childChanged ? input.rewrittenChildren(rewrittenChildren) : input;
-        AlloyTerm rewritten = rewriteNode(current, arityMode, positiveBindings, counter.slotOrdering);
+        AlloyTerm rewritten = rewriteNode(current, arityMode, positiveBindings, counter);
         if (!rewritten.equals(current)) {
             counter.changes++;
             return rewritten;
@@ -138,7 +138,7 @@ final class AlloyRewriteSystem {
         AlloyTerm current = childChanged
                 ? input.rewrittenChildren(rewrittenChildren)
                 : input;
-        AlloyTerm rewritten = rewriteNode(current, arityMode, outerBindings, counter.slotOrdering);
+        AlloyTerm rewritten = rewriteNode(current, arityMode, outerBindings, counter);
         if (!rewritten.equals(current)) {
             counter.changes++;
             return rewritten;
@@ -164,6 +164,7 @@ final class AlloyRewriteSystem {
         return term.head().startsWith("DECL/");
     }
 
+    @LeanVerifiedRewrite("R0-CORE-022")
     private static void addDeclarationBindings(
             AlloyTerm declaration,
             Map<String, ResolvedBindingOrigins.Slot> target) {
@@ -180,7 +181,9 @@ final class AlloyRewriteSystem {
         for (int index = 0; index < variableCount; index++) {
             AlloyTerm binder = children.get(index);
             var slot = binder.binding();
-            boolean admitted = declaration.owns(slot) && isPositiveBindingDomain(domain, slot);
+            // A predicate/function application can pass none even to a written one/some formal.
+            boolean admitted = declaration.owns(slot) && !slot.isFormalParameter()
+                    && isPositiveBindingDomain(domain, slot);
             target.put(binder.atom(), admitted ? slot : null);
         }
     }
@@ -209,7 +212,8 @@ final class AlloyRewriteSystem {
             AlloyTerm input,
             ArityMode arityMode,
             Map<String, ResolvedBindingOrigins.Slot> positiveBindings,
-            boolean slotOrdering) {
+            Counter counter) {
+        boolean slotOrdering = counter.slotOrdering;
         String canonicalHead = canonicalHead(input.head());
         AlloyTerm current = canonicalHead.equals(input.head())
                 ? input
@@ -287,7 +291,7 @@ final class AlloyRewriteSystem {
                     return bool(false);
                 }
             }
-            if (isConstant(domain, "univ")) {
+            if (isConstant(domain, "univ") && current.currentUniverseMembership(counter.session)) {
                 return bool(true);
             }
         }
@@ -302,7 +306,7 @@ final class AlloyRewriteSystem {
                     return bool(true);
                 }
             }
-            if (isConstant(domain, "univ")) {
+            if (isConstant(domain, "univ") && current.currentUniverseMembership(counter.session)) {
                 return bool(false);
             }
         }
@@ -940,7 +944,10 @@ final class AlloyRewriteSystem {
         private int changes;
         private final boolean slotOrdering;
 
-        private Counter(boolean slotOrdering) {
+        private final Object session;
+
+        private Counter(boolean slotOrdering, Object session) {
+            this.session = session;
             this.slotOrdering = slotOrdering;
         }
     }

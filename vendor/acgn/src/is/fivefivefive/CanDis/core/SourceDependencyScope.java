@@ -105,18 +105,28 @@ public final class SourceDependencyScope {
     }
 
     private static List<Slot> slots(NormalForm form) {
+        return slots(form, false);
+    }
+
+    private static List<Slot> coScopedSlots(NormalForm form) {
+        return slots(form, true);
+    }
+
+    private static List<Slot> slots(NormalForm form, boolean coScoped) {
         var bindings = form.getMatrixQuantiVars();
-        // Independent, grouped and locally owned declarations have their own admission rules.
-        if (!form.getLocalQuantiVars().isEmpty()
+        // Only the projected product authenticates grouped members by their original tuple slots.
+        // Local binders stay in the guarded body and keep their source-owned reads.
+        if ((!coScoped && (!form.getLocalQuantiVars().isEmpty() || form.hasIssuedGroupedDeclarations()))
                 || bindings.stream().noneMatch(q -> q.getDeclarationFrames().stream()
                     .anyMatch(frame -> !frame.dependencies().isEmpty()))
-                || !form.matrixDeclarationsMatchSource() || form.hasIssuedGroupedDeclarations()) return null;
+                || !form.matrixDeclarationsMatchSource()) return null;
 
         var ordinals = new IdentityHashMap<QuantiVar, Integer>();
         var slots = new ArrayList<Slot>();
         try {
-            if (!FastPaidDeclarationAlignment.supportsDeclarations(form, false, false)
-                    || !FastPaidDeclarationAlignment.declaredReadsMatchSource(form)) return null;
+            boolean fixedParameters = coScoped && !form.getParams().isEmpty();
+            if (!FastPaidDeclarationAlignment.supportsDeclarations(form, false, coScoped, fixedParameters)
+                    || !FastPaidDeclarationAlignment.declaredReadsMatchSource(form, fixedParameters)) return null;
             for (var q : bindings) {
                 if ((q.getQuantifier() != QuantiVar.Quantifier.ALL && q.getQuantifier() != QuantiVar.Quantifier.SOME)
                         || q.getDisjointnessClass() != 0 || q.getDeclarationFrames().size() != 1) return null;
@@ -140,6 +150,161 @@ public final class SourceDependencyScope {
     private static boolean oneQuantifier(List<Slot> slots) {
         var first = slots.get(0).frame;
         return slots.stream().allMatch(slot -> first.sharesParsedQuantifierWith(slot.frame));
+    }
+
+    /** A paid edit to a multiplicity may link two slots of the same exact carrier.
+     * This checks the source scope of each slot without authorizing an exchange. */
+    static boolean admitsPaidPath(NormalForm left, NormalForm right) {
+        int width = left.getMatrixQuantiVars().size();
+        if (width < 2 || exceedsOrbitBudget(width) || width != right.getMatrixQuantiVars().size()) return false;
+        var a = slots(left);
+        var b = slots(right);
+        if (a == null || b == null || !oneQuantifier(a) || !oneQuantifier(b)) return false;
+        var carrier = a.get(0);
+        return a.stream().allMatch(carrier::sameCarrier) && b.stream().allMatch(carrier::sameCarrier);
+    }
+
+    /** Each guard belongs to its original declaration in one rectangular ALL/SOME product. */
+    public static boolean admitsCoScoped(NormalForm left, NormalForm right) {
+        if (!CoScopedDeclarationSelection.withinBudget(left, right)) return false;
+        if ((!left.getParams().isEmpty() || !right.getParams().isEmpty()) && !FixedParameterContext.admits(left, right)) return false;
+        if (!(FastPaidDeclarationAlignment.hasMixedRun(left) || FastPaidDeclarationAlignment.hasMixedRun(right)))
+            return admitsIndependentRenaming(left, right);
+        // With an empty opposite prefix the only alignment inserts or deletes every declaration.
+        // This also covers wide independent scopes with several distinct carrier types.
+        if (left.getMatrixQuantiVars().isEmpty() != right.getMatrixQuantiVars().isEmpty()) {
+            var populated = left.getMatrixQuantiVars().isEmpty() ? right : left;
+            var empty = populated == left ? right : left;
+            if (!FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(populated)
+                    && FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(empty)
+                    && populated.getMatrixQuantiVars().stream().allMatch(q -> q.getDeclarationFrames().size() == 1
+                        && q.getDeclarationFrames().get(0).dependencies().isEmpty())) {
+                var slots = independentSlots(populated);
+                if (slots != null && coScopedQuantifierRun(slots)) return true;
+            }
+        }
+        var a = rectangularSlots(left);
+        var b = rectangularSlots(right);
+        if (a == null || b == null || !coScopedQuantifierRun(a) || !coScopedQuantifierRun(b)) return false;
+        if (a.stream().noneMatch(slot -> !slot.owners.isEmpty())
+                && b.stream().noneMatch(slot -> !slot.owners.isEmpty())) return false;
+        var carrier = a.isEmpty() ? b.get(0) : a.get(0);
+        return a.stream().allMatch(carrier::sameCarrier) && b.stream().allMatch(carrier::sameCarrier)
+                && !admits(left, right) && !admitsGapped(left, right) && !GuardedDomainCarriers.admits(left, right);
+    }
+
+    /** A zero-cost presentation for a pure renaming of all homogeneous, independent read owners. */
+    static boolean admitsIndependentRenaming(NormalForm left, NormalForm right) {
+        var from = left.getMatrixQuantiVars();
+        var to = right.getMatrixQuantiVars();
+        if (from.size() < 2 || from.size() != to.size() || !left.getParams().isEmpty() || !right.getParams().isEmpty()
+                || !CoScopedDeclarationSelection.withinBudget(left, right)) return false;
+        var card = from.get(0).getCardinality();
+        if (card == QuantiVar.Cardinality.ONE || from.stream().anyMatch(q -> q.getCardinality() != card)
+                || to.stream().anyMatch(q -> q.getCardinality() != card)) return false;
+        var a = independentSlots(left);
+        var b = independentSlots(right);
+        if (a == null || b == null || !coScopedQuantifierRun(a) || !coScopedQuantifierRun(b)) return false;
+        var head = a.get(0);
+        return a.stream().allMatch(head::sameDomain) && b.stream().allMatch(head::sameDomain)
+                && left.hasBijectivelyRenamedBody(right);
+    }
+
+    private static List<Slot> rectangularSlots(NormalForm form) {
+        if (!FastPaidDeclarationAlignment.supportsMultiplicityEndpoint(form)) return coScopedSlots(form);
+        return independentSlots(form);
+    }
+
+    private static List<Slot> independentSlots(NormalForm form) {
+        if (!form.matrixDeclarationsMatchSource() || !form.getLocalQuantiVars().isEmpty()) return null;
+        try {
+            if (!form.getMatrixQuantiVars().isEmpty() && (!FastPaidDeclarationAlignment.supportsDeclarations(form, false, true)
+                    || !FastPaidDeclarationAlignment.declaredReadsMatchSource(form))) return null;
+        } catch (TraceResources.Exhausted limit) {
+            return null;
+        }
+        var slots = new ArrayList<Slot>();
+        for (var q : form.getMatrixQuantiVars()) {
+            if ((q.getQuantifier() != QuantiVar.Quantifier.ALL && q.getQuantifier() != QuantiVar.Quantifier.SOME)
+                    || q.getDeclarationFrames().size() != 1 || q.getDisjointnessClass() != 0) return null;
+            var frame = q.getDeclarationFrames().get(0);
+            if (!frame.dependencies().isEmpty() || form.retainedDeclarationDomainEvidence(frame, true) == null) return null;
+            slots.add(new Slot(q, frame, List.of()));
+        }
+        return slots;
+    }
+
+    // Adjacent parsed quantifiers may flatten when their kind is the same and
+    // the next quantifier is the direct body of its predecessor. A Boolean
+    // branch, temporal phase, or local binder in between is a separate scope.
+    private static boolean coScopedQuantifierRun(List<Slot> slots) {
+        if (slots.isEmpty() || oneQuantifier(slots)) return true;
+        var first = slots.get(0);
+        var previous = first;
+        String site = quantifierSite(first);
+        for (var current : slots) {
+            if (!current.frame.sharesParsedQuantifierWith(current.frame)
+                    || current.binding.getQuantifier() != first.binding.getQuantifier()) return false;
+            if (!previous.frame.sharesParsedQuantifierWith(current.frame)) {
+                String next = quantifierSite(current);
+                if (site.isEmpty() || !next.startsWith(site) || !next.substring(site.length()).matches("/body\\[[0-9]+\\]"))
+                    return false;
+                site = next;
+            }
+            previous = current;
+        }
+        return true;
+    }
+
+    private static String quantifierSite(Slot slot) {
+        String path = slot.binding.getBindingPath();
+        int at = path.lastIndexOf("/decl[");
+        return at < 0 ? "" : path.substring(0, at);
+    }
+
+    public static boolean admitsUniformCardinalityPresentation(NormalForm left, NormalForm right) {
+        var a = left.getMatrixQuantiVars();
+        var b = right.getMatrixQuantiVars();
+        if (a.size() < 2 || a.size() != b.size() || exceedsOrbitBudget(a.size())) return false;
+        var x = a.stream().map(QuantiVar::getCardinality).collect(java.util.stream.Collectors.toSet());
+        var y = b.stream().map(QuantiVar::getCardinality).collect(java.util.stream.Collectors.toSet());
+        if (x.contains(QuantiVar.Cardinality.ONE) || y.contains(QuantiVar.Cardinality.ONE)) return false;
+        boolean becomesUniform = x.size() == 1 && y.size() == 2 && y.containsAll(x)
+                || y.size() == 1 && x.size() == 2 && x.containsAll(y);
+        return becomesUniform && admitsPaidPath(left, right) && left.sameGuardedBody(right);
+    }
+
+    // Only contiguous declarations at the same dependency depth may exchange.
+    // All parents preceded the block, and every consumer remains after its
+    // original declaration. Moving a slot carries its exact domain and guard.
+    static List<Integer> dependencyBlocks(NormalForm form, List<QuantiVar> order) {
+        if (exceedsOrbitBudget(order.size()) || !TemporalMultiplicityOwner.sameVariables(form.getMatrixQuantiVars(), order)
+                || order.stream().anyMatch(q -> q.getCardinality() != QuantiVar.Cardinality.ONE)) return List.of();
+        var source = slots(form);
+        if (source == null || !oneQuantifier(source)) return List.of();
+        var depths = new ArrayList<Integer>();
+        var blocks = new ArrayList<Integer>();
+        int block = 0;
+        for (var slot : source) {
+            int depth = 0;
+            for (int owner : slot.owners) depth = Math.max(depth, depths.get(owner) + 1);
+            if (!depths.isEmpty() && depths.get(depths.size() - 1) != depth) block++;
+            depths.add(depth);
+            blocks.add(block);
+        }
+        return List.copyOf(blocks);
+    }
+
+    static boolean preservesOriginalDomains(NormalForm form, int[] order) {
+        if (order == null || FastGroupedDeclarationOrbit.isIdentity(order)) return true;
+        var source = slots(form);
+        if (source == null || source.size() != order.length) return false;
+        for (int i = 0; i < order.length; i++) {
+            var a = source.get(i);
+            var b = source.get(order[i]);
+            if (!a.sameDomain(b) || !mappedOwnersEqual(a, b, order)) return false;
+        }
+        return true;
     }
 
     private static boolean isPredecessorChain(List<Slot> slots) {

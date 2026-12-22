@@ -34,7 +34,7 @@ public final class RetainedPaidCompletionTest {
         var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,text); var result=new ArrayList<Canonical.Prepared>();
         for(var name:names) {
             var visitor=new MASGVisitor(new GlobalVariables(),Set.of(name),module); visitor.visit(new ModelUnit(null,module),null);
-            result.add(Canonical.prepare(visitor.getForest().get(visitor.getForestId(name))));
+            result.add(Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId(name))));
         }
         return result;
     }

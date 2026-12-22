@@ -21,7 +21,7 @@ public final class GroupedPaidOrbitReplayTest {
     private static Pair prepare(String text,String name)throws Exception {
         var module=CompUtil.parseEverything_fromString(A4Reporter.NOP,text);
         var v=new MASGVisitor(new GlobalVariables(),Set.of(name,name+"c"),module);v.visit(new ModelUnit(null,module),null);
-        var a=Canonical.prepare(v.getForest().get(v.getForestId(name)));var b=Canonical.prepare(v.getForest().get(v.getForestId(name+"c")));
+        var a=Canonical.prepareOriginal(v.getForest().get(v.getForestId(name)));var b=Canonical.prepareOriginal(v.getForest().get(v.getForestId(name+"c")));
         return new Pair(a,b,CanonicalAlloyPipeline.prepare(a),CanonicalAlloyPipeline.prepare(b));
     }
     private static Pair source(String stem,String name)throws Exception {
@@ -74,10 +74,10 @@ public final class GroupedPaidOrbitReplayTest {
             bad=copy(report);bad.getJSONObject("fast").getJSONObject("declarationSlice").getJSONArray("components").getJSONObject(0).getJSONObject("receipt").getJSONArray("source").getJSONObject(0).getJSONArray("tuple").put(1,"ForeignType");invalid(q,bad,"source type substitution");
             bad=copy(report);bad.getJSONObject("fast").getJSONArray("phases").getJSONObject(0).getJSONObject("receipt").put("cost",13);invalid(q,bad,"wrong per-action total");
         }
-        var types=new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class};
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,0,2,3}),"nonbijection rejected");
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{2,1,0,3}),"ALL/SOME and carrier crossing rejected");
-        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,1,3,2}),"different independent domain slots not grouped exchange");
+        var types=new Class[]{NormalForm.class,NormalForm.class,List.class,int[].class,boolean.class};
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,0,2,3},false),"nonbijection rejected");
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{2,1,0,3},false),"ALL/SOME and carrier crossing rejected");
+        reject(()->call("requireOrder",types,original,view(p.a),qs,new int[]{0,1,3,2},false),"different independent domain slots not grouped exchange");
         var foreign=source("ft2Q8x9bQa59gFBR4_inv14","inv14");
         reject(()->orders(original,view(foreign.a),qs),"foreign source/comparison ledger");
         var fakeOrder=new ArrayList<>(qs);fakeOrder.set(0,foreign.a.normalizedForms().get(0).getMatrixQuantiVars().get(0));
@@ -89,7 +89,7 @@ public final class GroupedPaidOrbitReplayTest {
         var rejectedOrders=orders(original,badView,qs);
         check(rejectedOrders.size()==1&&Arrays.equals(rejectedOrders.get(0),new int[]{0,1,2,3}),
                 "foreign grouped source admits no extra orbit");
-        reject(()->call("requireOrder",types,original,badView,qs,new int[]{1,0,2,3}),
+        reject(()->call("requireOrder",types,original,badView,qs,new int[]{1,0,2,3},false),
                 "same-id foreign comparison cannot authorize an exchange");
         for(String field:List.of("params","inheritedQuantiVars")) {
             var v=view(p.a);field(v,field,List.of(qs.get(0)));

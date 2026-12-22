@@ -105,6 +105,12 @@ public final class NativeRepairTrace {
         JSONObject trace=json();var descriptions=new java.util.ArrayList<String>();
         for(Object value:trace.getJSONObject("nativeTemporalProgram").getJSONArray("operations"))
             descriptions.add("temporal: "+((JSONObject)value).toString());
+        if (trace.has("nativeParameterProgram")) {
+            for (Object value : trace.getJSONObject("nativeParameterProgram").getJSONArray("operations")) {
+                var action = (JSONObject) value;
+                if (action.getInt("cost") != 0) descriptions.add("parameter: " + action);
+            }
+        }
         int phase=0;
         for(Object value:trace.getJSONArray("nativeDeclarationPrograms")) {
             for(Object action:((JSONObject)value).getJSONArray("operations")) {
@@ -176,6 +182,8 @@ public final class NativeRepairTrace {
         append(actions,temporal.getJSONArray("operations"),"temporal","/nativeTemporalProgram/operations/");
         append(actions,program.getJSONArray("nativeDeclarationRepresentationSteps"),"declaration-representation","/nativeDeclarationRepresentationSteps/");
         var declarations=program.getJSONArray("nativeDeclarationPrograms");
+        if (program.has("nativeParameterProgram"))
+            append(actions, program.getJSONObject("nativeParameterProgram").getJSONArray("operations"), "declaration", "/nativeParameterProgram/operations/");
         for(int i=0;i<declarations.length();i++)append(actions,declarations.getJSONObject(i).getJSONArray("operations"),
                 "declaration","/nativeDeclarationPrograms/"+i+"/operations/");
         var phases=program.getJSONArray("phases");
@@ -216,6 +224,8 @@ public final class NativeRepairTrace {
                     .put("originalOccurrencesInSelectedOrder",occurrences).put("cost",0)
                     .put("authority","Original typed atom addresses in the selected native metric representation; not a new semantic exchange law"));
         }
+        if (program.has("selectedGuardedCarrierPermutation")) orders.put(new JSONObject().put("kind", "guarded-carrier-permutation")
+                .put("selection", new JSONObject(program.getJSONObject("selectedGuardedCarrierPermutation").toString())).put("cost", 0));
         if(program.has("selectedGroupedDeclarationPermutation"))orders.put(new JSONObject().put("kind","selected-grouped-orbit")
                 .put("selection",new JSONObject(program.getJSONObject("selectedGroupedDeclarationPermutation").toString())).put("cost",0));
         if(program.has("selectedDeclarationPermutation"))orders.put(new JSONObject().put("kind","selected-certified-orbit")

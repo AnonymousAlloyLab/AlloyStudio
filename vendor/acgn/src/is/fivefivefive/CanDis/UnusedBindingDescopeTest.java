@@ -21,7 +21,9 @@ public final class UnusedBindingDescopeTest {
         var module = CompUtil.parseEverything_fromString(A4Reporter.NOP, source);
         var visitor = new MASGVisitor(new GlobalVariables(), Set.of(name), module);
         visitor.visit(new ModelUnit(null,module), null);
-        return Canonical.prepare(visitor.getForest().get(visitor.getForestId(name)));
+        // Inspect the source binder ledger even if a whole-predicate proof
+        // also supplies a representative in which these slots do not occur.
+        return Canonical.prepare(visitor.getForest().get(visitor.getForestId(name))).originalRoot();
     }
     private static void tamper(NativeRepairTrace trace) {
         var bad = trace.json(); bad.put("distance", trace.distance() + 1);

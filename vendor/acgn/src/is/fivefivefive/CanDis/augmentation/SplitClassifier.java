@@ -10,8 +10,9 @@ public final class SplitClassifier {
     private SplitClassifier() {}
     public enum Role { BOTH, NECESSARY, SUFFICIENT }
     public enum Shape { DIRECT, PROJECTION, DIFFERENCE }
-    public record Arm(Role role,Expr source,List<Decl> declarations,ScopedClassifier.Read read,Shape shape) {
-        Arm(Role role,Expr source,List<Decl> ds,ScopedClassifier.Read r) {this(role,source,ds,r,Shape.DIRECT);}
+    public record Arm(Role role,Expr source,List<Decl> declarations,ScopedClassifier.Read read,Shape shape) {}
+    record Parsed<T>(Role role,Expr source,List<Decl> declarations,T read,Shape shape) {
+        Parsed(Role role,Expr source,List<Decl> ds,T r) {this(role,source,ds,r,Shape.DIRECT);}
     }
     private record Part(Expr source,List<Decl> decls,Expr body) {
         static Part of(Expr expr,List<Decl> outer) {
@@ -21,7 +22,7 @@ public final class SplitClassifier {
             }
             return new Part(expr,List.copyOf(ds),body);
         }
-        Arm arm(Role role,ScopedClassifier.Read r) {return r==null?null:new Arm(role,source,decls,r);}
+        <T> Parsed<T> arm(Role role,T r) {return r==null?null:new Parsed<>(role,source,decls,r);}
     }
     static List<Expr> halves(Expr e) {
         if(e instanceof ExprList l && l.op==ExprList.Op.AND && l.args.size()==2) return l.args;
@@ -29,9 +30,13 @@ public final class SplitClassifier {
     }
     static List<Arm> read(Expr e,int width) {
         if(width<2 || width>32) return List.of();
-        var ordinary=ScopedClassifier.read(e,width);
-        if(ordinary!=null) return List.of(new Arm(Role.BOTH,e,List.of(),ordinary));
-        var set=ClassifiedSet.read(e,width);
+        return classify(e,new ScopedClassifier.CommandReader(width)).stream()
+                .map(a -> new Arm(a.role,a.source,a.declarations,a.read,a.shape)).toList();
+    }
+    static <T> List<Parsed<T>> classify(Expr e,ScopedClassifier.Reader<T> reader) {
+        var ordinary=ScopedClassifier.read(e,reader);
+        if(ordinary!=null) return List.of(new Parsed<>(Role.BOTH,e,List.of(),ordinary));
+        var set=ClassifiedSet.read(e,reader);
         if(set!=null) return List.of(set);
         var parts=halves(e); List<Decl> outer=List.of();
         if(parts.isEmpty() && e instanceof ExprQt q && q.op==ExprQt.Op.ALL) {
@@ -39,20 +44,20 @@ public final class SplitClassifier {
         }
         if(parts.size()!=2) return List.of();
         if(outer.isEmpty()) {
-            var a=ScopedClassifier.read(parts.get(0),width); var b=ScopedClassifier.read(parts.get(1),width);
-            if(a!=null && b!=null) return List.of(new Arm(Role.BOTH,parts.get(0),outer,a),
-                    new Arm(Role.BOTH,parts.get(1),outer,b));
+            var a=ScopedClassifier.read(parts.get(0),reader); var b=ScopedClassifier.read(parts.get(1),reader);
+            if(a!=null && b!=null) return List.of(new Parsed<>(Role.BOTH,parts.get(0),outer,a),
+                    new Parsed<>(Role.BOTH,parts.get(1),outer,b));
         }
         var p=Part.of(parts.get(0),outer); var q=Part.of(parts.get(1),outer);
         for(int i=0;i<2;i++) {
-            var s=sufficient(i==0?p:q,width);
+            var s=sufficient(i==0?p:q,reader);
             if(s==null) continue;
-            var n=necessary(i==0?q:p,s.read.key(),width);
+            var n=necessary(i==0?q:p,s.read,reader);
             if(n!=null) return List.of(n,s);
         }
         return List.of();
     }
-    private static Arm sufficient(Part p,int w) {
+    private static <T> Parsed<T> sufficient(Part p,ScopedClassifier.Reader<T> reader) {
         var arrow=binary(p.body,IMPLIES); if(arrow==null) return null;
         var in=binary(arrow.right,IN);
         if(in==null || !(in.left.deNOP() instanceof ExprVar x) ||
@@ -61,23 +66,23 @@ public final class SplitClassifier {
             var ty=ScopedOperands.sub(decl.expr,ExprUnary.Op.ONEOF);
             if(!(ty instanceof Sig d) || d.builtin || decl.isVar!=null || decl.disjoint2!=null) return null;
             if(p.decls.size()==1 && ScopedOperands.singletonDomain(decl)==d)
-                return p.arm(Role.SUFFICIENT,ScopedClassifier.test(arrow.left,x,d,s,false,w));
+                return p.arm(Role.SUFFICIENT,reader.test(arrow.left,x,d,s,false));
             var wit=FiberWitness.grouped(p.decls,arrow.left,p.source,x,true);
-            return wit==null?null:p.arm(Role.SUFFICIENT,ScopedClassifier.witness(d,s,wit,false,w));
+            return wit==null?null:p.arm(Role.SUFFICIENT,reader.witness(d,s,wit,false));
         }
         return null;
     }
-    private static Arm necessary(Part p,ScopedClassifier.Key key,int w) {
+    private static <T> Parsed<T> necessary(Part p,T read,ScopedClassifier.Reader<T> reader) {
         if(p.decls.size()!=1) return null;
         var decl=p.decls.get(0); var d=ScopedOperands.singletonDomain(decl);
         if(d==null) return null;
-        var x=decl.names.get(0); var selected=key.selected(); Expr test=p.body;
+        var x=decl.names.get(0); var selected=reader.selected(read); var domain=reader.domain(read); Expr test=p.body;
         var arrow=binary(test,IMPLIES);
         if(arrow!=null) {
             var in=binary(arrow.left,IN);
-            if(d!=key.domain() || in==null || in.left.deNOP()!=x || in.right.deNOP()!=selected) return null;
+            if(d!=domain || in==null || in.left.deNOP()!=x || in.right.deNOP()!=selected) return null;
             test=arrow.right;
-        } else if(d!=selected || !ScopedOperands.contained(selected,key.domain())) return null;
-        return p.arm(Role.NECESSARY,ScopedClassifier.test(test,x,key.domain(),selected,false,w));
+        } else if(d!=selected || !ScopedOperands.contained(selected,domain)) return null;
+        return p.arm(Role.NECESSARY,reader.test(test,x,domain,selected,false));
     }
 }

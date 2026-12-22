@@ -32,9 +32,9 @@ class RepositoryTests(unittest.TestCase):
                   for p in vendor.rglob('*') if p.is_file() and p.name != 'snapshot.json'}
         self.assertEqual(actual.keys(), expected.keys())
         self.assertEqual([path for path in expected if actual[path] != expected[path]], [])
-        self.assertEqual(snapshot['upstreamTag'], 'v3.5')
-        self.assertEqual(snapshot['commit'], 'e618529d7105c8bc0af148062a0972f0f46931e6')
-        self.assertEqual(snapshot['previousUpstreamCommit'], '8770cb4b5f7133bad78058d9bc214f0ca36130d0')
+        self.assertEqual(snapshot['upstreamTag'], 'v3.8')
+        self.assertEqual(snapshot['commit'], '9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d')
+        self.assertEqual(snapshot['previousUpstreamCommit'], 'e618529d7105c8bc0af148062a0972f0f46931e6')
 
         patches = snapshot['localPatches']
         patch_paths = {
@@ -52,7 +52,10 @@ class RepositoryTests(unittest.TestCase):
             'request-work-budget': {
                 'src/is/fivefivefive/ACGN/asg/AugmentedNode.java',
                 'src/is/fivefivefive/CanDis/WorkBudget.java',
+                'src/is/fivefivefive/CanDis/augmentation/rules/PredicateNormalizer.java',
+                'src/is/fivefivefive/CanDis/augmentation/rules/RankedRules.java',
                 'src/is/fivefivefive/CanDis/core/CanonicalDistance.java',
+                'src/is/fivefivefive/CanDis/core/CoScopedDeclarationSelection.java',
                 'src/is/fivefivefive/CanDis/core/EGraphNode.java',
                 'src/is/fivefivefive/CanDis/core/FastBinderOrbit.java',
                 'src/is/fivefivefive/CanDis/core/FastGroupedDeclarationOrbit.java',
@@ -103,11 +106,11 @@ class RepositoryTests(unittest.TestCase):
         # the tagged Git blobs under src/, lib/, LICENSE and the three vendored
         # upstream documents. Reconstruct it offline even on a deployed clone.
         upstream_paths = sorted(expected.keys() - added_paths)
-        self.assertEqual(len(upstream_paths), 664)
+        self.assertEqual(len(upstream_paths), 696)
         records = ''.join(f'{path}\t{upstream_bases.get(path, expected[path])}\n'
                           for path in upstream_paths)
         self.assertEqual(hashlib.sha256(records.encode('utf-8')).hexdigest(),
-                         '0f762cc34da3c3ca31a40836bd89f961631b6804bde056cccfbf4cf0df9441d7')
+                         'aa405c00347605271befee537d4a2598355013931c847613c2fcc3d70f322ec2')
 
     def test_no_credential_files_or_token_patterns_in_delivery_source(self):
         token = re.compile(rb'sk-(?:proj-)?[A-Za-z0-9_-]{40,}')

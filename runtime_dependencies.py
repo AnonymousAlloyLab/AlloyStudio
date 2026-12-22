@@ -45,6 +45,16 @@ REQUIRED_CLASSES = (
     'is/fivefivefive/CanDis/metric/NativeRepairTrace.class',
     'is/fivefivefive/CanDis/metric/TraceResources.class',
     'is/fivefivefive/CanDis/core/FastChainGeometry.class',
+    'is/fivefivefive/ACGN/visitor/MASGVisitor$PredicateGraph.class',
+    'is/fivefivefive/CanDis/core/CoScopedDeclarationSelection.class',
+    'is/fivefivefive/CanDis/core/FixedParameterContext.class',
+    'is/fivefivefive/CanDis/core/RelationalAlgebraRules.class',
+    'is/fivefivefive/CanDis/augmentation/rules/PredicateNormalizer.class',
+    'is/fivefivefive/CanDis/augmentation/rules/RankedRules.class',
+    'is/fivefivefive/CanDis/augmentation/rules/FamilyPatterns.class',
+    'is/fivefivefive/CanDis/augmentation/rules/IndexedAlternatives.class',
+    'is/fivefivefive/CanDis/augmentation/rules/IndexedPatterns.class',
+    'is/fivefivefive/CanDis/augmentation/rules/TheoremIndex.class',
     'live/EngineWorker.class', 'live/WorkerJson.class', 'live/WorkerSafety.class', 'live/WorkerSafety$PoisonedWorker.class',
     'live/UploadInspector.class', 'live/UploadInspector$Declaration.class',
     'live/ExerciseValidator.class', 'live/ExerciseValidator$Rejected.class',
@@ -81,7 +91,7 @@ REQUIRED_CLASSES = (
     'is/fivefivefive/CanDis/core/OrderedTreeEditDistance$Adapter.class',
     'is/fivefivefive/CanDis/core/OrderedTreeEditDistance$IndexedTree.class',
 )
-ENGINE_CHECKS = 503
+ENGINE_CHECKS = 542
 
 
 def runtime_classpath(root):

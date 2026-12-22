@@ -26,8 +26,8 @@ public final class ScopeBlockTieReplayTest {
         // Match the batch's shared callable visitor, including original owner IDs.
         var visitor=new MASGVisitor(new GlobalVariables(),Set.of(name,name+"c"),module);
         visitor.visit(new ModelUnit(null,module),null);
-        var left=Canonical.prepare(visitor.getForest().get(visitor.getForestId(name)));
-        var right=Canonical.prepare(visitor.getForest().get(visitor.getForestId(name+"c")));
+        var left=Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId(name)));
+        var right=Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId(name+"c")));
         return new Pair(left,right,CanonicalAlloyPipeline.prepare(left),CanonicalAlloyPipeline.prepare(right));
     }
     private static void checkOriginalMapping(Pair pair, JSONArray mapping, String expected) {

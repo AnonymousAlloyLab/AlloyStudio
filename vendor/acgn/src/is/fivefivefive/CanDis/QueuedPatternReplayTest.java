@@ -96,7 +96,7 @@ public final class QueuedPatternReplayTest {
         write(out.resolve(row.getString("id").replace('/','_')+"-"+direction+".json"),record);
         check(!e.getBoolean("complete")&&!e.getBoolean("javaLeanCorrespondenceChecked"),"public alignment still blocked");
         if(row.getString("id").startsWith("temporal")) {
-            int expected=row.getString("id").equals("temporal")?9:1;
+            int expected = row.getString("id").equals("temporal") ? 7 : 1;
             check(fast.distance()==expected&&certified.distance()==expected,"temporal operator charged once");
             check(fast.json().getJSONObject("nativeTemporalProgram").similar(certified.json().getJSONObject("nativeTemporalProgram")),"same temporal operation path and zero reads");
             for(var trace:List.of(fast,certified)) {
@@ -105,7 +105,8 @@ public final class QueuedPatternReplayTest {
                 reject(()->trace.replay(bad),"temporal owner/path corruption");
                 check(trace.json().getInt("temporalDistance")>0,"operator update not erased");
             }
-            check(comparison.status()==NativeOperationComparison.Status.UNCHECKABLE,"multiphase bridge remains an explicit queue obligation");
+            check(comparison.status()==NativeOperationComparison.Status.MATCHED,
+                    "Temporal comparison for " + row.getString("id"));
         } else {
             check(comparison.status()==NativeOperationComparison.Status.MATCHED,row.getString("id")+" "+e);
             check(LocalOwnerTraceTest.crud(fast.json(),e,true).similar(LocalOwnerTraceTest.crud(certified.json(),e,false)),"all expanded ordered CRUD endpoints/costs equal");
@@ -118,7 +119,7 @@ public final class QueuedPatternReplayTest {
         return record;
     }
     private static void naturalTemporalControls(Path out)throws Exception {
-        for(var spec:List.of(new String[]{"classroom_fol/both/4J8sS2Kr8KrhgsN6R_inv4","inv4","11"},new String[]{"trash_ltl/both/oivT9pBECZFsYCGWq_inv18","inv18","21"})) {
+        for(var spec:List.of(new String[]{"classroom_fol/both/4J8sS2Kr8KrhgsN6R_inv4","inv4","11"},new String[]{"trash_ltl/both/oivT9pBECZFsYCGWq_inv18","inv18","30"})) {
             var source=Path.of("classified-data",spec[0]+".als").toAbsolutePath();
             var row=new JSONObject().put("source",source.toString()).put("sha256",hash(Files.readString(source))).put("left",spec[1]).put("right",spec[1]+"c");
             var pair=LocalOwnerTraceTest.prepare(row);

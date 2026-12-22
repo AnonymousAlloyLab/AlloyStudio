@@ -96,6 +96,17 @@ public class QuantiVar {
     public String getTypeName() {
         return typeName;
     }
+    /** Cost tuple for a declaration edit. A formal can have several columns or
+     * alternatives even when the front end assigns it a single primitive name. */
+    public String getRepairTypeName() {
+        if (exactAlloyType == null || declarationFrames.size() != 1
+                || !declarationFrames.get(0).isFormalParameter()) return typeName;
+        var alternatives = exactAlloyType.alternatives();
+        if (alternatives.size() == 1 && alternatives.get(0).size() == 1
+                && alternatives.get(0).get(0).equals(typeName)) return typeName;
+        return typeName + ":" + exactAlloyType.stableString();
+    }
+
     public String getCarrierTypeName() {
         return carrierTypeName == null || carrierTypeName.isEmpty() ? typeName : carrierTypeName;
     }

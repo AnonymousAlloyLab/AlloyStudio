@@ -105,6 +105,12 @@ final class RepeatedOccurrenceGate {
                 classMembers.add(index);
             }
         }
+        return pickClass(certifiedChildren, provenanceKeys, classMembers, provenance, used);
+    }
+
+    /** Original certified indices sharing one key, in their native encounter order. */
+    static Pick pickClass(List<Node> certifiedChildren, List<Provenance> provenanceKeys,
+            List<Integer> classMembers, Provenance provenance, Set<Integer> used) {
         List<Integer> candidates = new ArrayList<>(classMembers.size());
         for (int index : classMembers) {
             if (!used.contains(index)) {

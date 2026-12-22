@@ -60,12 +60,20 @@ public final class ClosedCallPaidReplayTest {
         for(int d=0;d<2;d++){var old=args.length<2?null:new JSONObject(Files.readString(Path.of(args[1]).resolve("walk-"+d+".json")));Files.writeString(out.resolve("after-"+d+".json"),replay(d==0?p:p.reverse(),old).toString(2),StandardOpenOption.CREATE_NEW);}
         String model="open util/ordering[A] sig A {} pred b {some A}";
         for(String text:List.of("pred a { all x:A | x in max[x] }","pred a { all x:A | x in max[A - x] }")){var pair=prepare(model+text,"a","b");var form=pair.a.normalizedForms().get(0);check(supports(pair.a.normalizedForms())&&!ClosedCallEvidence.closed(call(form))&&BoundCallEvidence.from(form).admits(call(form)),"source-linked imported bound/composite argument, not closed: "+text);}
-        for(var control:List.of(Map.entry("pred a[z:A] {all x:A | max[A] in z}",NativeOperationComparison.Status.UNCHECKABLE),
+        var parameterStatus = CanonicalDistance.VERSION.equals("typed-fast-distance-v38-selected-temporal-references")
+                ? NativeOperationComparison.Status.UNCHECKABLE : NativeOperationComparison.Status.MATCHED;
+        for(var control:List.of(Map.entry("pred a[z:A] {all x:A | max[A] in z}",parameterStatus),
                 Map.entry("pred a {all x:A | always x in max[A]}",NativeOperationComparison.Status.MATCHED))) {
             var pair=prepare(model+control.getKey(),"a","b");check(!supports(pair.a.normalizedForms()),"legacy paid-prefix helper scope unchanged");
             var result=NativeOperationComparison.compare(pair.a,pair.b,CanonicalAlloyPipeline.prepare(pair.a),CanonicalAlloyPipeline.prepare(pair.b));
             check(result.status()==control.getValue(),"actual parameter gap versus checked temporal call-source correspondence");
-            if(control.getValue()==NativeOperationComparison.Status.MATCHED)check(result.evidence().getBoolean("allNativeEntriesRetained"),"temporal call paid/zero operations retained");
+            if (control.getKey().contains("always")) check(result.evidence().getBoolean("allNativeEntriesRetained"),"temporal call paid/zero operations retained");
+            else if (control.getValue()==NativeOperationComparison.Status.MATCHED) {
+                var e = result.evidence();
+                check(e.getBoolean("sourceCertificatesChecked") && e.getBoolean("fixedChoiceReplaysChecked")
+                        && e.getJSONArray("fastActions").length() == 7 && e.getJSONArray("fastActions").similar(e.getJSONArray("certifiedActions")),
+                        "Seven checked declaration, matrix and parameter actions");
+            }
         }
         var absorbed=prepare(model+"pred a { all x:A | x in max[A + x] }","a","b");var absorbedCall=call(absorbed.a.normalizedForms().get(0));check(absorbedCall.getChildren().get(0).getOpcode()==EGraphNode.Opcode.GLOBALBINDING && ClosedCallEvidence.closed(absorbedCall)
                 && !supports(absorbed.a.normalizedForms()),"max[A] is closed after union absorption; the resulting prefix is outside the paid helper");

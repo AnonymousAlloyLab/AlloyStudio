@@ -51,6 +51,18 @@ class ExpandedTraceTests(unittest.TestCase):
         self.assertIn("no", operation["sourceTerm"])
         self.assertIn("A", operation["sourceTerm"])
 
+    def test_native_parameter_edits_cannot_be_projected_as_body_hints(self):
+        header = ENVIRONMENT + "pred target[z:A] { "
+        same_header = invoke(header + "some z.r }", header + "no z.r }")
+        self.assertEqual(same_header["breakdown"], {"temporal": 0, "quantifier": 0, "matrix": 1})
+        self.assertTrue(same_header["trace"]["matrixReplayVerified"])
+        # A private caller supplied an incompatible header. The parameter gap
+        # is charged by CanDis but cannot be expressed in the body-only editor.
+        mismatch = invoke(header + "some A }", source("some A"))
+        self.assertEqual(mismatch["status"], "unsupported")
+        self.assertEqual(mismatch["diagnostics"][0]["code"], "COMPARISON_UNAVAILABLE")
+        self.assertFalse({"distance", "breakdown", "operations", "comparison", "trace"} & mismatch.keys())
+
     def test_unordered_assignment_exposes_one_real_edit_instead_of_sixteen(self):
         prefix = "some A and no A.r and one A.r.r and "
         answer, operations = self.compare(prefix + "lone A.r.r.r", prefix + "some A.r.r.r")

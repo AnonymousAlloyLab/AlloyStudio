@@ -189,9 +189,13 @@ final class FastPaidDeclarationAlignment {
     }
 
     static boolean supportsDeclarations(NormalForm f, boolean rigidGroups, boolean occurrenceSlots) {
+        return supportsDeclarations(f, rigidGroups, occurrenceSlots, false);
+    }
+
+    static boolean supportsDeclarations(NormalForm f, boolean rigidGroups, boolean occurrenceSlots, boolean fixedParameters) {
         if (!f.isFrozenForCertification() || f.getMatrixEGraph() == null
                 || f.getTemporalOp() != NormalForm.TemporalOp.NONE || !f.getTemporalChildren().isEmpty()
-                || !f.getParams().isEmpty() || !f.getInheritedQuantiVars().isEmpty()
+                || (!fixedParameters && !f.getParams().isEmpty()) || !f.getInheritedQuantiVars().isEmpty()
                 || !f.getPhaseLocalBindingImports().isEmpty()) return false;
         List<QuantiVar> qs = f.getMatrixQuantiVars();
         if (qs.isEmpty()) return false;
@@ -200,6 +204,7 @@ final class FastPaidDeclarationAlignment {
         if (!f.originalGroupedOneOriginsIntact()) return false;
         if (f.hasIssuedGroupedDeclarations() && !f.matrixDeclarationsMatchSource()) return false;
         Set<String> names = new HashSet<>();
+        if (fixedParameters) for (var q : f.getParams()) if (!names.add(q.getName())) return false;
         Map<String,List<QuantiVar>> declarations = new LinkedHashMap<>();
         var firstType = qs.get(0).getExactAlloyType();
         for (QuantiVar q : qs) {
@@ -405,9 +410,15 @@ final class FastPaidDeclarationAlignment {
     }
 
     static boolean declaredReadsMatchSource(NormalForm form) {
+        return declaredReadsMatchSource(form, false);
+    }
+
+    static boolean declaredReadsMatchSource(NormalForm form, boolean fixedParameters) {
         var declarations = new HashMap<String,QuantiVar>();
         var semanticAliases = new HashMap<String,QuantiVar>();
-        for (var q : form.getMatrixQuantiVars()) {
+        var bindings = new ArrayList<>(form.getMatrixQuantiVars());
+        if (fixedParameters) bindings.addAll(form.getParams());
+        for (var q : bindings) {
             declarations.put(q.getName(), q);
             for (String alias : q.getOriginalNames()) semanticAliases.put(alias, q);
         }

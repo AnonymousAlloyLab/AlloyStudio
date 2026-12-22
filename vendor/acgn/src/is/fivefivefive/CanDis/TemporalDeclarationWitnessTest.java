@@ -34,7 +34,7 @@ public final class TemporalDeclarationWitnessTest {
     private record Endpoint(Canonical.Prepared fast, CanonicalAlloyPipeline.Prepared certified) {}
 
     private static Endpoint prepare(MASGVisitor visitor, String name) {
-        var fast = Canonical.prepare(visitor.getForest().get(visitor.getForestId(name)));
+        var fast = Canonical.prepareOriginal(visitor.getForest().get(visitor.getForestId(name)));
         return new Endpoint(fast,CanonicalAlloyPipeline.prepare(fast));
     }
 

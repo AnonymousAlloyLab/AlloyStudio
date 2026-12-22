@@ -25,6 +25,10 @@ public final class CanonicalRepairTraces {
     }
 
     public static NativeRepairTrace certified(CanonicalAlloyPipeline.Prepared left,CanonicalAlloyPipeline.Prepared right) {
+        if (CanonicalAlloyPipeline.originalRootsMatch(left,right)) {
+            left = left.originalRoot();
+            right = right.originalRoot();
+        }
         var trace=QuotientRepairDistance.evaluateWithTrace(left.repairView(),right.repairView());
         try {
         // Compaction deliberately drops proof objects. Native edits remain executable;

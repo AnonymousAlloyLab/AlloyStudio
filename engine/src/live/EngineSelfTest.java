@@ -77,8 +77,14 @@ public final class EngineSelfTest {
                 "conjunction idempotence");
         check(compare("no A", "some A").getInt("distance")
                         == compare("some A", "no A").getInt("distance"), "distance symmetry");
-        check(compare("all x: A | some x.r", "some x: A | some x.r")
+        check(compare("all x: A | some x.r.r", "some x: A | some x.r.r")
                 .getJSONObject("operationSummary").getInt("modify") == 1, "quantifier modification");
+        String complete = "all x,y:A | x->y in r";
+        check(LiveFeedback.prepare(source(complete), "target").predicateRules().stream()
+                .anyMatch(rule -> rule.startsWith("RANKED:complete:")), "v3.8 whole-predicate rewrite");
+        check(compare(complete, "r = A->A").getInt("distance") == 0, "complete relation");
+        check(compare(complete + " or x=y", "r = A->A").getInt("distance") == 11,
+                "an exception for diagonal tuples retains both binders");
         check(compare("some A", "all x: A | some x.r")
                 .getJSONObject("operationSummary").getInt("insert") > 0, "insert operations");
         check(compare("all x: A | some x.r", "some A")
@@ -278,10 +284,13 @@ public final class EngineSelfTest {
                 "every pool candidate evaluated");
         check(metadata.getBoolean("complete"), "complete pool result");
         check(metadata.length() == 4, "selected reference identity not exposed");
-        String correctVariant = "all x:A | x not in x.r";
-        JSONObject oracleOnly = evaluate(source(correctVariant), source("no iden & r"));
-        check(oracleOnly.getInt("distance") > 0, "correct syntactic variant differs from fixed oracle under metric");
-        JSONObject variant = LiveFeedback.evaluate(poolRequest(correctVariant, List.of("no iden & r", correctVariant)));
+        check(compare("all x:A | x not in x.r", "no iden & r").getInt("distance") == 0,
+                "no-self-edge predicate rewrite");
+        String correctVariant = "all x:A | x not in x.r.r.r";
+        String oracle = "no iden & r.r.r";
+        JSONObject oracleOnly = evaluate(source(correctVariant), source(oracle));
+        check(oracleOnly.getInt("distance") == 11, "correct syntactic variant differs from fixed oracle under metric");
+        JSONObject variant = LiveFeedback.evaluate(poolRequest(correctVariant, List.of(oracle, correctVariant)));
         check(variant.getInt("distance") == 0 && variant.getJSONArray("operations").length() == 0,
                 "admitted correct formulation matches itself without oracle-only penalty");
         JSONObject firstTie = LiveFeedback.evaluate(poolRequest("some A", List.of("no A", "one A")));

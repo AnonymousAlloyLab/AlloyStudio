@@ -138,7 +138,11 @@ class EngineCorpusTests(unittest.TestCase):
         self.assertEqual(compare('some A and no r', 'no r and some A')['distance'], 0)
         self.assertEqual(compare('some A and some A', 'some A')['distance'], 0)
         self.assertEqual(compare('some A', 'no A')['distance'], 1)
-        self.assertEqual(compare('all x: A | some x.r', 'some x: A | some x.r')['distance'], 1)
+        # v3.8 extracts total rows and field non-emptiness separately.
+        self.assertEqual(compare('all x: A | some x.r', 'some x: A | some x.r')['breakdown'],
+                         {'quantifier': 0, 'temporal': 0, 'matrix': 5})
+        self.assertEqual(compare('all x: A | some x.r.r', 'some x: A | some x.r.r')['breakdown'],
+                         {'quantifier': 1, 'temporal': 0, 'matrix': 0})
 
     def test_call_identity_trace_is_reconstructed(self):
         env = 'sig A {}\npred p { some A }\npred q { no A }\npred target { '

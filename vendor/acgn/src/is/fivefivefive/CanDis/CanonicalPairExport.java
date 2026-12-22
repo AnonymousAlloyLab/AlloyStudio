@@ -126,8 +126,10 @@ public final class CanonicalPairExport {
         }
         MASGVisitor visitor = new MASGVisitor(new GlobalVariables(), module);
         visitor.visit(model, null);
-        var left = CanonicalAlloyPipeline.prepare(visitor.getForest().get(visitor.getForestId(pair[0])));
-        var right = CanonicalAlloyPipeline.prepare(visitor.getForest().get(visitor.getForestId(pair[1])));
+        var roots = Canonical.prepareTogether(visitor.getForest().get(visitor.getForestId(pair[0])),
+                visitor.getForest().get(visitor.getForestId(pair[1])));
+        var left = CanonicalAlloyPipeline.prepare(roots.left());
+        var right = CanonicalAlloyPipeline.prepare(roots.right());
         JSONObject sourceGraph = export.view(left.repairView());
         JSONObject targetGraph = export.view(right.repairView());
         JSONObject result = new JSONObject().put("schema", "canonical-graph-pair-v1")

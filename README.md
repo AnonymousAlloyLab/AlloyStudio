@@ -2,7 +2,9 @@
 
 AlloyStudio is a live programming workbench for Alloy predicates. Choose one of 181 Alloy4Fun exercises, edit the predicate in its model environment, and inspect the next edit hint or a concrete counterexample. The browser shows the learner's code and hints while the backend keeps the reference implementations out of the interface.
 
-**v0.0.10-alpha** adds exercise difficulty ratings and updates the feedback engine to ACGN / CanDis v3.5. Starting ratings use 66,080 classified submissions. The first decisive manual **Check** per browser and exercise version adjusts the rating on that deployment. [Release notes](docs/releases/v0.0.10-alpha.md) · [How difficulty is calculated](docs/exercise-difficulty.md) · [Documentation index](docs/README.md)
+This checkout uses [ACGN / CanDis v3.8](engine/README.md) for Canonical feedback. The [v0.0.10-alpha release](docs/releases/v0.0.10-alpha.md) used v3.5. Rebuild the engine after updating an existing checkout.
+
+Starting difficulty ratings use 66,080 classified submissions. The first decisive manual **Check** per browser and exercise version adjusts the rating on that deployment. [How difficulty is calculated](docs/exercise-difficulty.md) · [Documentation index](docs/README.md)
 
 ## Run locally
 

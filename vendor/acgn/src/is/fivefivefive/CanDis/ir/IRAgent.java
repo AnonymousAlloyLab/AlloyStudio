@@ -19,6 +19,10 @@ import is.fivefivefive.ACGN.alloy.VarSymbol;
 import is.fivefivefive.ACGN.asg.AugmentedNode;
 import is.fivefivefive.ACGN.asg.MASGEdge;
 import is.fivefivefive.ACGN.asg.Multigraph;
+import is.fivefivefive.ACGN.visitor.MASGVisitor;
+import is.fivefivefive.ACGN.util.GlobalVariables;
+import is.fivefivefive.CanDis.augmentation.rules.PredicateNormalizer;
+import parser.ast.nodes.ModelUnit;
 import is.fivefivefive.CanDis.core.EGraphNode;
 import is.fivefivefive.CanDis.core.NormalForm;
 import is.fivefivefive.CanDis.core.QuantiVar;
@@ -413,8 +417,32 @@ public class IRAgent {
         this(graph, SemanticProfile.alloyOverflowForbidding());
     }
 
+    private final List<String> predicateRules;
+
+    public List<String> predicateRules() { return predicateRules; }
+
     public IRAgent(Multigraph graph, SemanticProfile semanticProfile) {
-        this.graph = graph;
+        this(graph,semanticProfile,true);
+    }
+
+    public static IRAgent originalRoot(Multigraph graph, SemanticProfile profile) {
+        return new IRAgent(graph,profile,false);
+    }
+
+    private IRAgent(Multigraph graph, SemanticProfile semanticProfile, boolean rewrite) {
+        var replacement = rewrite && graph instanceof MASGVisitor.PredicateGraph p && p.source != null
+                ? PredicateNormalizer.normalize(p.module,p.source,semanticProfile) : java.util.Optional.<PredicateNormalizer.Replacement>empty();
+        if (replacement.isPresent()) {
+            var selected = replacement.get();
+            var name = selected.source.label.replaceFirst("^this/", "");
+            var visitor = new MASGVisitor(new GlobalVariables(),Set.of(name),selected.module);
+            visitor.visit(ModelUnit.normalized(selected),null);
+            this.graph = java.util.Objects.requireNonNull(visitor.getForest().get(visitor.getForestId(name)));
+            this.predicateRules = selected.steps;
+        } else {
+            this.graph = graph;
+            this.predicateRules = List.of();
+        }
         this.semanticProfile = java.util.Objects.requireNonNull(
                 semanticProfile, "semanticProfile");
         if (!this.semanticProfile.isAdmissibleAlloyProfile()) {

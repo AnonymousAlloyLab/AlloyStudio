@@ -8,6 +8,8 @@ import org.json.JSONObject;
 
 /** Supplemental fixed-representation slices; never mints a public repair plan. */
 public final class PhaseReplay {
+    /** Maximum edit-tree depth retained by the native diagnostic replay. */
+    public static final int MAX_REPLAY_DEPTH = 128;
     private PhaseReplay() { }
 
     public static JSONObject attach(JSONObject matrix, Supplier<JSONObject> declarations,
@@ -93,7 +95,7 @@ public final class PhaseReplay {
 
     private static <N> JSONArray tree(N node,Function<N,String> label,Function<N,List<N>> children,
             int[] budget,int depth) {
-        if (depth > 128 || --budget[0] < 0) throw new TraceResources.Exhausted("TEMPORAL_REPLAY_BUDGET");
+        if (depth > MAX_REPLAY_DEPTH || --budget[0] < 0) throw new TraceResources.Exhausted("TEMPORAL_REPLAY_BUDGET");
         String head = label.apply(node);
         if (head.length() > budget[0]) throw new TraceResources.Exhausted("TEMPORAL_REPLAY_BUDGET");
         budget[0] -= head.length();
@@ -134,7 +136,7 @@ public final class PhaseReplay {
     }
 
     private static void flatten(JSONObject node,String path,JSONArray actions,int[] budget,int depth) {
-        if (depth > 128 || --budget[0] < 0) throw new TraceResources.Exhausted("DIAGNOSTIC_ORDER_BUDGET");
+        if (depth > MAX_REPLAY_DEPTH || --budget[0] < 0) throw new TraceResources.Exhausted("DIAGNOSTIC_ORDER_BUDGET");
         String kind = node.getString("kind");
         JSONObject event = new JSONObject().put("phaseKind","matrix").put("receiptPath",path)
                 .put("kind",kind).put("sourceHead",node.getString("sourceHead"))

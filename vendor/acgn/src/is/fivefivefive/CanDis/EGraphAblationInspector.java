@@ -77,8 +77,10 @@ public final class EGraphAblationInspector {
         MASGVisitor visitor = new MASGVisitor(new GlobalVariables(), module);
         visitor.visit(model, null);
         DoubleMap<Integer, Multigraph> forest = visitor.getForest();
-        Canonical.Prepared left = Canonical.prepare(forest.get(predicateIds.get(names[0])));
-        Canonical.Prepared right = Canonical.prepare(forest.get(predicateIds.get(names[1])));
+        var roots = Canonical.prepareTogether(forest.get(predicateIds.get(names[0])),
+                forest.get(predicateIds.get(names[1])));
+        Canonical.Prepared left = roots.left();
+        Canonical.Prepared right = roots.right();
         System.out.println("canonical distance: " + Canonical.distance(left, right));
         System.out.println("canonical edits: " + Canonical.edits(left, right));
         System.out.println(names[0] + " canonical IR:\n" + Canonical.irTemporalFol(left));

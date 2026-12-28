@@ -577,8 +577,8 @@ public final class EGraphSaturationTest {
                     Opcode.IMPLIES,
                     false,
                     false,
-                    predicate("crossThreadLeft"),
-                    predicate("crossThreadRight"));
+                    totalPredicate("crossThreadLeft"),
+                    totalPredicate("crossThreadRight"));
             java.util.concurrent.atomic.AtomicReference<Throwable> failure =
                     new java.util.concurrent.atomic.AtomicReference<>();
             Thread worker = new Thread(() -> {
@@ -996,8 +996,8 @@ public final class EGraphSaturationTest {
                 Opcode.IMPLIES,
                 false,
                 false,
-                predicate("staleAuthorityLeft"),
-                predicate("staleAuthorityRight")));
+                totalPredicate("staleAuthorityLeft"),
+                totalPredicate("staleAuthorityRight")));
         form.normalize();
         EGraphNode derivedOr = findOpcode(form.getMatrixEGraph(), Opcode.OR);
         assertTrue(derivedOr != null,
@@ -1007,7 +1007,7 @@ public final class EGraphSaturationTest {
         derivedOr.setExactAlloyType(ExactAlloyType.unaryRelation("S"));
         derivedOr.setSourceType("Bool");
         derivedOr.setExactAlloyType(ExactAlloyType.boolType());
-        derivedOr.setChildren(List.of(bool(false), predicate("staleAuthorityGuard")));
+        derivedOr.setChildren(List.of(bool(false), totalPredicate("staleAuthorityGuard")));
         derivedOr.saturate();
 
         assertEquals(Opcode.OR, derivedOr.getOpcode(),
@@ -1905,9 +1905,9 @@ public final class EGraphSaturationTest {
                 Opcode.ITE,
                 false,
                 false,
-                predicate("C"),
-                predicate("T"),
-                predicate("E")));
+                totalPredicate("C"),
+                totalPredicate("T"),
+                totalPredicate("E")));
         normalForm.normalize();
 
         assertTrue(!containsOpcode(normalForm.getMatrixEGraph(), Opcode.ITE),
@@ -2283,8 +2283,8 @@ public final class EGraphSaturationTest {
                 Opcode.IMPLIES,
                 false,
                 false,
-                node(Opcode.FORALL, false, false, relDecl("a"), predicate("A", variable("a"))),
-                predicate("B")));
+                node(Opcode.FORALL, false, false, relDecl("a"), totalPredicate("A", variable("a"))),
+                totalPredicate("B")));
         antecedentQuantifier.normalize();
 
         assertEquals(0, antecedentQuantifier.getMatrixQuantiVars().size(),
@@ -2302,7 +2302,7 @@ public final class EGraphSaturationTest {
                 false,
                 false,
                 relDecl("a"),
-                node(Opcode.IMPLIES, false, false, predicate("A", variable("a")), predicate("B"))));
+                node(Opcode.IMPLIES, false, false, totalPredicate("A", variable("a")), totalPredicate("B"))));
         scopedImplication.normalize();
 
         assertEquals(Quantifier.ALL, scopedImplication.getMatrixQuantiVars().get(0).getQuantifier(),
@@ -2315,8 +2315,8 @@ public final class EGraphSaturationTest {
                 Opcode.IMPLIES,
                 false,
                 false,
-                node(Opcode.FORALL, false, false, relDecl("a"), predicate("A", variable("a"))),
-                predicate("B")));
+                node(Opcode.FORALL, false, false, relDecl("a"), totalPredicate("A", variable("a"))),
+                totalPredicate("B")));
         antecedentQuantifier.normalize();
 
         NormalForm outerQuantifier = new NormalForm();
@@ -2325,7 +2325,7 @@ public final class EGraphSaturationTest {
                 false,
                 false,
                 relDecl("a"),
-                node(Opcode.IMPLIES, false, false, predicate("A", variable("a")), predicate("B"))));
+                node(Opcode.IMPLIES, false, false, totalPredicate("A", variable("a")), totalPredicate("B"))));
         outerQuantifier.normalize();
 
         assertTrue(normalFormDistance(antecedentQuantifier, outerQuantifier) > 0,
@@ -2338,8 +2338,8 @@ public final class EGraphSaturationTest {
                 Opcode.IFF,
                 false,
                 false,
-                node(Opcode.EXISTS, false, false, relDecl("x"), predicate("P", variable("x"))),
-                predicate("Q")));
+                node(Opcode.EXISTS, false, false, relDecl("x"), totalPredicate("P", variable("x"))),
+                totalPredicate("Q")));
         iff.normalize();
 
         assertTrue(containsOpcode(iff.getMatrixEGraph(), Opcode.FORALL),
@@ -2455,8 +2455,8 @@ public final class EGraphSaturationTest {
             String expectedCarrierType,
             String message) {
         NormalForm normalForm = new NormalForm();
-        EGraphNode quantified = node(source, false, false, relDecl("a"), predicate("P", variable("a")));
-        normalForm.addEClass(node(Opcode.IMPLIES, false, false, quantified, predicate("Q")));
+        EGraphNode quantified = node(source, false, false, relDecl("a"), totalPredicate("P", variable("a")));
+        normalForm.addEClass(node(Opcode.IMPLIES, false, false, quantified, totalPredicate("Q")));
         normalForm.normalize();
         assertEquals(expectedQuantifier, normalForm.getMatrixQuantiVars().get(0).getQuantifier(), message);
         assertEquals(expectedCarrierType, normalForm.getMatrixQuantiVars().get(0).getCarrierTypeName(), message);
@@ -2469,8 +2469,8 @@ public final class EGraphSaturationTest {
             boolean expectedBodyNegation,
             String message) {
         NormalForm normalForm = new NormalForm();
-        EGraphNode quantified = node(source, false, false, relDecl("a"), predicate("P", variable("a")));
-        normalForm.addEClass(node(Opcode.IMPLIES, false, false, quantified, predicate("Q")));
+        EGraphNode quantified = node(source, false, false, relDecl("a"), totalPredicate("P", variable("a")));
+        normalForm.addEClass(node(Opcode.IMPLIES, false, false, quantified, totalPredicate("Q")));
         normalForm.normalize();
         assertEquals(0, normalForm.getMatrixQuantiVars().size(), message);
         assertEquals(true, containsOpcode(normalForm.getMatrixEGraph(), expectedLocalOpcode), message);
@@ -2793,6 +2793,15 @@ public final class EGraphSaturationTest {
             children[i + 1] = declared;
         }
         return node(Opcode.DISJ, true, true, children);
+    }
+
+    // A total test for classical branch laws, including dependence on a
+    // quantified argument. An opaque CALL could conceal overflowing arithmetic.
+    private static EGraphNode totalPredicate(String name, EGraphNode... argument) {
+        EGraphNode field = global(name);
+        EGraphNode value = argument.length == 0 ? field
+                : relationNode(Opcode.JOIN, ExactAlloyType.unaryRelation("S"), argument[0], field);
+        return node(Opcode.LONE, false, false, value);
     }
 
     private static EGraphNode predicate(String name, EGraphNode... arguments) {

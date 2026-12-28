@@ -2,6 +2,7 @@ package parser.ast.nodes;
 
 import edu.mit.csail.sdg.ast.Decl;
 import edu.mit.csail.sdg.ast.Expr;
+import edu.mit.csail.sdg.ast.ExprConstant;
 import edu.mit.csail.sdg.ast.ExprUnary;
 import edu.mit.csail.sdg.ast.ExprBinary;
 import edu.mit.csail.sdg.ast.Sig;
@@ -166,11 +167,15 @@ public final class ResolvedBindingOrigins {
     private final Map<Slot, java.util.Set<RelDecl>> typeBoundDeclarations = new IdentityHashMap<>();
     // Only candidates with the actual built-in univ as the right operand enter this table.
     private final Map<BinaryFormula, Expr> universeMemberships = new IdentityHashMap<>();
+    private final Map<ConstExpr, ExprConstant> strings = new IdentityHashMap<>();
+    private CompModule stringOwner;
     private boolean sealed;
 
     void capture(Object source, Node adapter) {
         if (sealed) return;
-        if (source instanceof Decl decl && (adapter instanceof ParamDecl || adapter instanceof VarDecl)) {
+        if (source instanceof ExprConstant c && c.op == ExprConstant.Op.STRING && adapter instanceof ConstExpr leaf) {
+            strings.putIfAbsent(leaf, c);
+        } else if (source instanceof Decl decl && (adapter instanceof ParamDecl || adapter instanceof VarDecl)) {
             originals.putIfAbsent((RelDecl) adapter, decl);
         } else if (source instanceof ExprVar var && adapter instanceof VarExpr read) {
             reads.putIfAbsent(read, var);
@@ -220,6 +225,7 @@ public final class ResolvedBindingOrigins {
             if (!fixed) universeMemberships.values().removeIf(left -> !supportedUnary(left, module, false));
         }
         captureViews();
+        if (!strings.isEmpty()) stringOwner = module;
         sealed = true;
         originals.clear();
     }
@@ -273,6 +279,24 @@ public final class ResolvedBindingOrigins {
                 && supportedDomainType(ite.right, declarations, checked);
         // An opaque function's declared return type permits overlapping wider results.
         return false;
+    }
+
+    /** Original decoded text, with its delimiters, or null for ordinary constants. */
+    public static String originalString(ConstExpr leaf, CompModule owner) {
+        var model = model(leaf);
+        var source = model == null ? null : model.strings.get(leaf);
+        if (source == null) {
+            if (Sig.STRING.type().equals(leaf.getType())
+                    || leaf.getValue() != null && leaf.getValue().contains("\"")) {
+                throw new IllegalArgumentException("String literal lacks a sealed parser occurrence");
+            }
+            return null;
+        }
+        if (owner == null || owner != model.stringOwner || leaf.isBoolean()
+                || !Sig.STRING.type().equals(leaf.getType()) || !source.string.equals(leaf.getValue())) {
+            throw new IllegalArgumentException("String literal differs from its parsed occurrence");
+        }
+        return source.string;
     }
 
     public static boolean currentUniverseMembership(BinaryFormula formula) {

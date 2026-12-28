@@ -162,6 +162,12 @@ public class QuantiVar {
     public java.util.List<NormalForm.DeclarationFrame> getDeclarationFrames() {
         return java.util.List.copyOf(declarationFrames);
     }
+    /** Separate declarations may count as a single tuple in the parsed formula. */
+    public boolean sharesParsedQuantifierWith(QuantiVar other) {
+        return declarationFrames.size() == 1 && other.declarationFrames.size() == 1
+                && declarationFrames.get(0).sharesParsedQuantifierWith(other.declarationFrames.get(0));
+    }
+
     synchronized void retainDeclarationFrame(NormalForm.DeclarationFrame frame) {
         requireMutable();
         if (frame.variable() != this) throw new IllegalArgumentException("Foreign declaration frame");

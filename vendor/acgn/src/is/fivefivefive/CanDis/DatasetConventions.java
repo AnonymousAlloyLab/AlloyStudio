@@ -18,6 +18,7 @@ import parser.ast.nodes.Paragraph;
 import parser.ast.nodes.QtExpr;
 import parser.ast.nodes.QtFormula;
 import parser.ast.nodes.RelDecl;
+import parser.ast.nodes.ResolvedCallOrigins;
 import parser.ast.nodes.SigExpr;
 import parser.ast.nodes.UnaryExpr;
 import parser.ast.nodes.UnaryFormula;
@@ -118,7 +119,11 @@ final class DatasetConventions {
         }
         if (node instanceof ConstExpr) {
             ConstExpr constant = (ConstExpr) node;
-            return kind + ":value=" + constant.getValue() + ":boolean=" + constant.isBoolean();
+            String value = constant.getValue();
+            if (constant.isBoolean() && value.isEmpty()) {
+                value = Boolean.toString(ResolvedCallOrigins.originalBoolean(constant));
+            }
+            return kind + ":value=" + value + ":boolean=" + constant.isBoolean();
         }
         if (node instanceof BinaryFormula) {
             return kind + ":op=" + enumName(((BinaryFormula) node).getOp());

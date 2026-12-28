@@ -2,6 +2,7 @@ package is.fivefivefive.CanDis.theory;
 
 import java.util.ArrayList;
 import java.util.ArrayDeque;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -782,6 +783,13 @@ public final class TheoryAlloyAdapter {
         private final CertificateProvenance provenance;
         private final SemanticProfile semanticProfile;
         private final Map<InvocationKey, TypedInvocation> memo = new HashMap<>();
+        // A failed chain admission can revisit a completed leaf. Descriptors
+        // and coordinates belong to the source occurrence, not its e-class.
+        private record LocalScope(Map<String, String> names, TypedSlotContext context,
+                Map<String, TypedSlot> bindings, Map<String, TemporalReferencePlan> temporal,
+                List<NormalForm> phases, List<LocalBinderFrame> frames) {}
+        private record CompletedLocal(LocalScope scope, TypedInvocation invocation) {}
+        private final Map<EGraphNode, CompletedLocal> completedLocals = new IdentityHashMap<>();
         private final Map<OnePort, FlatOperandExposure> flatExposures = new HashMap<>();
         private final Map<RelationalCoercionKey, TypedInvocation> relationalCoercions =
                 new HashMap<>();
@@ -1673,9 +1681,21 @@ public final class TheoryAlloyAdapter {
                 return OnePort.slot(context, slot);
             }
             if (isLocalBinder(node)) {
-                return OnePort.invocation(
-                        context,
-                        buildLocalBinder(node, slotNames, context, bindings, temporalReferences));
+                LocalScope scope = new LocalScope(Map.copyOf(slotNames), context,
+                        Map.copyOf(bindings), Map.copyOf(temporalReferences),
+                        List.copyOf(activePhases), List.copyOf(activeLocalBinders));
+                CompletedLocal prior = completedLocals.get(node);
+                if (prior != null) {
+                    if (!prior.scope().equals(scope)) {
+                        throw new IllegalStateException(
+                                "One local binder was invoked under different scopes");
+                    }
+                    return OnePort.invocation(context, prior.invocation());
+                }
+                TypedInvocation invocation = buildLocalBinder(
+                        node, slotNames, context, bindings, temporalReferences);
+                completedLocals.put(node, new CompletedLocal(scope, invocation));
+                return OnePort.invocation(context, invocation);
             }
 
             InvocationKey key = new InvocationKey(
@@ -1786,6 +1806,11 @@ public final class TheoryAlloyAdapter {
                 return null;
             }
             requireDependentResultProof(source, application);
+            // A primitive column view justifies typing, not a wider edit frontier.
+            // Use ordinary typed construction at this node and certify each child.
+            if (application.leaves().size() > 2 && hasPrimitiveCoordinate(source, source.getOpcode())) {
+                return null;
+            }
             String occurrencePath = sourceOccurrencePaths.get(source);
             if (occurrencePath == null) {
                 throw new IllegalStateException(
@@ -1819,6 +1844,21 @@ public final class TheoryAlloyAdapter {
                     context, finishInsertion(context, insertion));
         }
 
+        private static boolean hasPrimitiveCoordinate(EGraphNode node, Opcode operator) {
+            ExactAlloyType type = node.getExactAlloyType();
+            if (type != null && type.kind() == ExactAlloyType.Kind.INT) return true;
+            if (node.getOpcode() != operator) return false;
+            for (EGraphNode child : node.getChildren()) {
+                if (hasPrimitiveCoordinate(child, operator)) return true;
+            }
+            return false;
+        }
+
+        private static boolean binaryPresentation(GuardedJoinTree tree) {
+            return tree.isLeaf() || (tree.presentationOperands().size() == 2
+                    && binaryPresentation(tree.left()) && binaryPresentation(tree.right()));
+        }
+
         private OnePort constructGuardedJoin(EGraphNode source, Map<String, String> names,
                 TypedSlotContext context, Map<String, TypedSlot> bindings,
                 Map<String, TemporalReferencePlan> temporalReferences) {
@@ -1827,6 +1867,9 @@ public final class TheoryAlloyAdapter {
                 tree = guardedJoinTree(source, names, context, bindings,
                         temporalReferences, new int[]{127}, 0);
                 normalized = GuardedJoinCertificate.normalized(tree);
+                if (hasPrimitiveCoordinate(source, Opcode.JOIN)
+                        && (!tree.structuralKey().equals(normalized.structuralKey())
+                            || !binaryPresentation(tree))) return null;
             } catch (IllegalArgumentException unsupported) {
                 // This optional, single-product slice cannot authorize any
                 // change when a local type, boundary, or finite budget fails.
@@ -2012,7 +2055,8 @@ public final class TheoryAlloyAdapter {
                         || child.getOpcode() == Opcode.INTERSECT;
                 boolean relationFamily = exactType != null
                         && (exactType.kind() == ExactAlloyType.Kind.RELATION
-                                || exactType.kind() == ExactAlloyType.Kind.EMPTY_RELATION);
+                                || exactType.kind() == ExactAlloyType.Kind.EMPTY_RELATION
+                                || exactType.kind() == ExactAlloyType.Kind.INT);
                 DependentTypeDag typeDag = sourceSetOperation || relationFamily
                         ? dependentTypeDagForSource(child, new HashSet<>())
                         : DependentTypeDag.fromRelationFamilyType(relationType);
@@ -2034,12 +2078,17 @@ public final class TheoryAlloyAdapter {
                 throw new DependentChainTheory.UnsupportedFlattening(
                         "A dependent DAG leaf lacks an exact relation family");
             }
-            // Alloy represents a unary Int set as INT. Reuse the declared primitive
-            // relation lift when checking the source operator and each of its children.
-            DependentTypeDag parserDag = exactType.kind() == ExactAlloyType.Kind.INT
-                    ? DependentTypeDag.fromRelationFamilyType(
-                            DependentChainTheory.relationViewFromStoredType(GraphType.INT))
-                    : AlloyTypeBridge.dependentTypeDag(exactType);
+            // The primitive port stays INT. Its unary column needs the same
+            // parser ancestry as an Int column inside a relation product.
+            DependentTypeDag parserDag;
+            if (exactType.kind() == ExactAlloyType.Kind.INT) {
+                parserDag = exactType.hasParserAuthenticatedAncestry()
+                        ? AlloyTypeBridge.dependentTypeDag(exactType.parserIntegerRelationView())
+                        : DependentTypeDag.fromRelationFamilyType(
+                                DependentChainTheory.relationViewFromStoredType(GraphType.INT));
+            } else {
+                parserDag = AlloyTypeBridge.dependentTypeDag(exactType);
+            }
             if (source.getOpcode() != Opcode.PLUS
                     && source.getOpcode() != Opcode.INTERSECT) {
                 return parserDag;
@@ -2058,7 +2107,7 @@ public final class TheoryAlloyAdapter {
                     if (operandType != null
                             && (exactType.kind() == ExactAlloyType.Kind.INT)
                                     != (operandType.kind() == ExactAlloyType.Kind.INT)) {
-                        // The primitive lift supplies no nominal ancestry for a mixed proof.
+                        // Mixed set operations still require a separate typing proof.
                         throw new DependentChainTheory.UnsupportedFlattening(
                                 "A mixed primitive Int set operand lacks a common source evidence representation");
                     }
@@ -2467,9 +2516,11 @@ public final class TheoryAlloyAdapter {
                 Map<String, TemporalReferencePlan> temporalReferences) {
             List<LocalCoordinate> locals = new ArrayList<>();
             List<OnePort> explicitDomains = new ArrayList<>();
+            List<EClassRef> children = source.getChildClasses();
+            BitSet builtDomains = new BitSet(children.size());
             int nextDisjointnessClass = 1;
-            for (EClassRef childRef : source.getChildClasses()) {
-                EClassRef canonical = childRef.canonical();
+            for (int childIndex = 0; childIndex < children.size(); childIndex++) {
+                EClassRef canonical = children.get(childIndex).canonical();
                 EGraphNode child = canonical.getEClass().getRepresentative();
                 if (!isRelDecl(child.getOpcode())) {
                     continue;
@@ -2491,8 +2542,9 @@ public final class TheoryAlloyAdapter {
                     // an ambient dependency into a generated-name-free annotation.
                     OnePort operand = buildChildOperand(domainRef, declarationNames,
                             context, bindings, temporalReferences);
-                    // Source grouping must not duplicate an equal typed ambient
-                    // operand. Every original domain occurrence is still built below.
+                    // Construction records source evidence even when equal operands
+                    // share a port. Mark the declaration occurrence before interning.
+                    builtDomains.set(childIndex);
                     int domainIndex = explicitDomains.indexOf(operand);
                     if (domainIndex < 0) {
                         domainIndex = explicitDomains.size();
@@ -2566,23 +2618,22 @@ public final class TheoryAlloyAdapter {
             activeLocalBinders.addLast(frame);
             TypedInvocation body;
             try {
-                // Construct original domain occurrences too. Descriptor syntax
-                // retains local dependencies, but is not a JOIN certificate.
-                // Each domain sees only ambient and earlier declaration slots;
-                // a grouped declaration's variables enter together afterwards.
-                // Existing source commitments, result proofs and occurrence
-                // bindings authorize projection of these exact subtrees.
+                // Rebuilding an outer-only domain with extra prefix slots can miss
+                // the invocation cache and certify the same JOIN path twice.
+                // Always introduce the entire group after handling its domain.
                 TypedSlotContext domainContext = context;
                 Map<String, TypedSlot> domainBindings = new LinkedHashMap<>(bindings);
                 int declared = 0;
-                for (EClassRef childRef : source.getChildClasses()) {
-                    EClassRef canonical = childRef.canonical();
+                for (int childIndex = 0; childIndex < children.size(); childIndex++) {
+                    EClassRef canonical = children.get(childIndex).canonical();
                     EGraphNode declaration = canonical.getEClass().getRepresentative();
                     if (!isRelDecl(declaration.getOpcode())) continue;
-                    Map<String, String> declarationNames = composeSlotNames(
-                            canonical.getSlotMap(), outerNames);
-                    buildChildOperand(declaration.getChildClasses().get(0), declarationNames,
-                            domainContext, domainBindings, temporalReferences);
+                    if (!builtDomains.get(childIndex)) {
+                        Map<String, String> declarationNames = composeSlotNames(
+                                canonical.getSlotMap(), outerNames);
+                        buildChildOperand(declaration.getChildClasses().get(0), declarationNames,
+                                domainContext, domainBindings, temporalReferences);
+                    }
                     for (int index = 1; index < declaration.getChildren().size(); index++) {
                         EGraphNode variable = declaration.getChildren().get(index);
                         if (variable.getOpcode() != Opcode.VARIABLE) continue;
@@ -3158,7 +3209,8 @@ public final class TheoryAlloyAdapter {
         StringBuilder head = new StringBuilder("ALLOY/").append(node.getOpcode());
         switch (node.getOpcode()) {
             case CONSTANT:
-                head.append('/').append(normalizeAtom(node.getSourceName()));
+                String literal = node.stringLiteralIdentity();
+                head.append('/').append(literal == null ? normalizeAtom(node.getSourceName()) : literal);
                 break;
             case GLOBALBINDING:
                 head.append('/').append(node.getSemanticIdentity() == null

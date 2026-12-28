@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import is.fivefivefive.CanDis.WorkBudget;
 import is.fivefivefive.CanDis.metric.TraceResources;
@@ -160,13 +161,9 @@ final class FastBinderOrbit {
         for (int index = 0; index < identity.length; index++) {
             identity[index] = index;
         }
-        List<int[]> permutations = enumerate(groups, identity);
-        if (permutations.isEmpty()) {
-            return List.of();
-        }
-        List<EGraphNode> result = new ArrayList<>(permutations.size() + 1);
+        List<EGraphNode> result = new ArrayList<>();
         result.add(EGraphNode.comparisonPrimaryMember(owner));
-        for (int[] permutation : permutations) {
+        for (int[] permutation : actions(groups, identity)) {
             WorkBudget.charge(slots.size());
             if (!preservesDependencies(bindings, permutation, true)) continue;
             Map<String, String> renames = new LinkedHashMap<>();
@@ -218,6 +215,27 @@ final class FastBinderOrbit {
             }
         }
         return true;
+    }
+
+    // Stream the first swap level. The remaining bounded table fixes the
+    // pivot. Swapping its output values reproduces permutePositions order.
+    private static Iterable<int[]> actions(List<List<Integer>> groups, int[] identity) {
+        List<Integer> first = groups.get(0);
+        int pivot = first.get(0);
+        List<List<Integer>> rest = new ArrayList<>(groups);
+        rest.set(0, first.subList(1, first.size()));
+        List<int[]> suffixes = enumerate(rest, identity);
+        return () -> first.stream().flatMap(image ->
+                Stream.concat(Stream.of(identity), suffixes.stream()).map(suffix -> {
+                    if (pivot == image) return suffix;
+                    WorkBudget.allocate(1L + suffix.length);
+                    int[] action = suffix.clone();
+                    for (int slot : first) {
+                        if (suffix[slot] == pivot) action[slot] = image;
+                        else if (suffix[slot] == image) action[slot] = pivot;
+                    }
+                    return action;
+                })).skip(1).iterator(); // the primary member is registered separately
     }
 
     private static List<int[]> enumerate(List<List<Integer>> groups, int[] identity) {

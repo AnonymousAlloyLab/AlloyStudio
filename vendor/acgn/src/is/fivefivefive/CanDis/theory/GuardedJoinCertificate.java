@@ -3,6 +3,7 @@ package is.fivefivefive.CanDis.theory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import is.fivefivefive.ACGN.alloy.ExactAlloyType;
 import is.fivefivefive.CanDis.core.EGraphNode;
 
 /** Original occurrence -> realized node, by local rotations and insertion-linked
@@ -87,9 +88,16 @@ public final class GuardedJoinCertificate extends TypedEqualityCertificate {
             throw new IllegalArgumentException("JOIN proof names another original source path/content");
     }
     private static void match(GuardedJoinTree tree, EGraphNode occurrence) {
-        if (occurrence.getExactAlloyType() == null
-                || !AlloyTypeBridge.graphType(occurrence.getExactAlloyType()).equals(tree.type().relationType()))
+        ExactAlloyType exact = occurrence.getExactAlloyType();
+        if (exact != null && exact.kind() == ExactAlloyType.Kind.INT) {
+            var unary = AlloyTypeBridge.dependentTypeDag(exact.parserIntegerRelationView());
+            if (!tree.type().sameOccurrenceEvidenceAs(unary)
+                    || (tree.isLeaf() && (!tree.leaf().port().schema().type().equals(GraphType.INT)
+                            || tree.leaf().typeRule() != DependentChainTheory.LeafTypeRule.PRIMITIVE_SET_SINGLETON)))
+                throw new IllegalArgumentException("JOIN source has another primitive Int view");
+        } else if (exact == null || !AlloyTypeBridge.graphType(exact).equals(tree.type().relationType())) {
             throw new IllegalArgumentException("JOIN source type changed");
+        }
         if (tree.isLeaf()) {
             if (occurrence.getOpcode() == EGraphNode.Opcode.JOIN)
                 throw new IllegalArgumentException("JOIN source leaf changed association");

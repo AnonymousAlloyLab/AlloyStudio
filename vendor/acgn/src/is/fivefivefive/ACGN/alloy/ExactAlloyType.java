@@ -222,6 +222,16 @@ public final class ExactAlloyType implements Serializable {
                 Objects.requireNonNull(sourceModule, "sourceModule"));
     }
 
+    /** Unary chain view with the same Int column evidence as a parser-owned product. */
+    public ExactAlloyType parserIntegerRelationView() {
+        if (kind != Kind.INT || parserModuleAuthority == null) {
+            throw new IllegalArgumentException("A unary Int view requires parser-authenticated Int");
+        }
+        AlternativeShape integer = relationShapes(this).get(0);
+        return new ExactAlloyType(Kind.RELATION, List.of(integer.columns),
+                List.of(integer.ancestries), 1, parserModuleAuthority);
+    }
+
     public static ExactAlloyType unaryRelation(String column) {
         return relation(Collections.singletonList(column));
     }
@@ -780,6 +790,46 @@ public final class ExactAlloyType implements Serializable {
         return null;
     }
 
+    /** The old products are below the new family, and every new product
+     * is exhausted by complete abstract partitions of the original rows. */
+    public boolean isParserCertifiedAbstractCoverOf(ExactAlloyType target) {
+        if (!isParserCertifiedRelationSubfamilyOf(target)) return false;
+        Map<String, PrimSig> byName = new LinkedHashMap<>();
+        for (Sig sig : parserModuleAuthority.getAllReachableUserDefinedSigs()) {
+            if (sig instanceof PrimSig prim
+                    && byName.putIfAbsent(normalizeColumn(prim.label), prim) != null) return false;
+        }
+        for (List<String> tuple : target.alternatives) {
+            if (!coversProduct(tuple, 0, alternatives, byName)) return false;
+        }
+        return true;
+    }
+
+    private boolean coversProduct(List<String> tuple, int column,
+            List<List<String>> rows, Map<String, PrimSig> byName) {
+        if (column == tuple.size()) return !rows.isEmpty();
+        Map<String, List<List<String>>> branches = new LinkedHashMap<>();
+        for (List<String> row : rows) {
+            branches.computeIfAbsent(row.get(column), key -> new ArrayList<>()).add(row);
+        }
+        String head = tuple.get(column);
+        List<List<String>> exact = branches.remove(head);
+        if (exact != null && coversProduct(tuple, column + 1, exact, byName)) return true;
+        PrimSig parent = byName.get(head);
+        if (parent == null || parent.isAbstract == null) return false;
+        SigSymbol carrier = SigSymbol.fromParser(parent, parserModuleAuthority);
+        List<SigSymbol> members = new ArrayList<>();
+        for (var branch : branches.entrySet()) {
+            PrimSig primitive = byName.get(branch.getKey());
+            if (primitive == null) continue;
+            SigSymbol member = SigSymbol.fromParser(primitive, parserModuleAuthority);
+            // A child covers this coordinate only with its own complete suffix.
+            if (member.isParserCertifiedSubsignatureOf(carrier)
+                    && coversProduct(tuple, column + 1, branch.getValue(), byName)) members.add(member);
+        }
+        return carrier.isSameParserSignatureAs(SigSymbol.parserCertifiedAbstractCover(members));
+    }
+
     /** Compute the Analyzer's exact type of ^r, including subsumption between
      * correlated products of inherited signatures. */
     public static ExactAlloyType parserCertifiedPositiveClosure(ExactAlloyType edge) {
@@ -880,6 +930,29 @@ public final class ExactAlloyType implements Serializable {
 
     public Kind kind() {
         return kind;
+    }
+
+    /** Declaring label for an overloaded field whose exact type selects one declaration. */
+    public String overloadedFieldOwner(String name) {
+        if (kind != Kind.RELATION || relationArity < 2 || parserModuleAuthority == null) {
+            return null;
+        }
+        String owner = null;
+        int declarations = 0;
+        for (Sig sig : parserModuleAuthority.getAllReachableSigs()) {
+            for (Sig.Field field : sig.getFields()) {
+                String simple = field.label.substring(field.label.lastIndexOf('/') + 1);
+                if (!simple.equals(name)) continue;
+                declarations++;
+                if (equals(from(field.type()))) {
+                    if (owner != null) throw new IllegalStateException("Ambiguous field owner for " + name);
+                    owner = sig.label;
+                }
+            }
+        }
+        if (declarations < 2) return null;
+        if (owner == null) throw new IllegalStateException("Missing field owner for " + name);
+        return owner;
     }
 
     public List<List<String>> alternatives() {

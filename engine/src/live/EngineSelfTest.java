@@ -155,11 +155,31 @@ public final class EngineSelfTest {
         check(LiveFeedback.evaluate(new JSONObject().put("studentSource", source("some A"))
                 .put("oracleSource", source("some A")).put("predicate", "target;invalid"))
                 .getString("status").equals("invalid_request"), "predicate validation");
+        testCanonicalReplay();
         testNearestCorrectPools();
         testRawAstMode();
         testBehaviorRewards();
         testBehaviorPools();
         report.println("EngineSelfTest passed (" + checks + " checks)");
+    }
+
+    private static void testCanonicalReplay() {
+        String temporal = "var sig A {}\nvar sig B in A {}\npred target";
+        String learner = temporal + "[x:A] { always (x in B) }";
+        check(evaluate(learner, temporal + "[y:A] { always (y in B) }").getInt("distance") == 0,
+                "temporal phases retain the renamed parameter's ordinal");
+        JSONObject edit = evaluate(learner, temporal + "[y:A] { always (y not in B) }");
+        check(edit.getInt("distance") == 1 && edit.getJSONObject("breakdown").getInt("matrix") == 1
+                        && edit.getJSONObject("trace").getBoolean("matrixReplayVerified"),
+                "temporal body edit replays without charging the parameter");
+        String boxes = "sig Box { nums: set Int }\npred target { all b:Box | ";
+        JSONObject numeric = evaluate(boxes + "sum b.nums = 0 }", boxes + "b.nums = 0 }");
+        check(numeric.getInt("distance") > 0 && numeric.getJSONObject("trace").getBoolean("matrixReplayVerified"),
+                "numeric sum remains distinct from a set of integers");
+        JSONObject literal = evaluate(source("\"hello\" = \"x\""), source("\"hello\" = \"REFERENCE_SECRET\""));
+        check(literal.getInt("distance") == 1 && literal.getJSONObject("trace").getBoolean("matrixReplayVerified"),
+                "distinct string literals produce a replayed replacement");
+        check(!literal.toString().contains("REFERENCE_SECRET"), "reference string literal confidentiality");
     }
 
     private static void testBehaviorRewards() {

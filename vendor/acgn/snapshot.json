@@ -1,6 +1,6 @@
 {
   "source": "/home/augustus/ACGN",
-  "commit": "9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d",
+  "commit": "37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab",
   "files": [
     {
       "path": "LICENSE",
@@ -72,7 +72,7 @@
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/AlloyLibraryCallableLedger.java",
-      "sha256": "bb80d74821eff350e79a57df2e3ae3f548c8e8527b43389488c3a0866431ab5f"
+      "sha256": "d7f24602166dae6b389a0a3df964a42d56ac30ab6703a7038411c18fbd97bfda"
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/AssertSymbol.java",
@@ -88,7 +88,7 @@
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/ConstSymbol.java",
-      "sha256": "6de468e3fa257fd482646b582e91ce2bfcd1ae29ddd4f9a2fbc156a697b041cb"
+      "sha256": "5e2eafa7aae3909b82d09feef6af6ae2f6702767ab88be83930f1deb43ea32ad"
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/DeclRootSymbol.java",
@@ -104,7 +104,7 @@
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/ExactAlloyType.java",
-      "sha256": "b23196e961176296d9d5c9eeec2b36af40d7fe37a4696c51e39e03f772cba8bd"
+      "sha256": "d965d228992b3f691b1fa09b567a7601b982d1d8f5de5cc4f425656666ab2707"
     },
     {
       "path": "src/is/fivefivefive/ACGN/alloy/ExtFact.java",
@@ -168,7 +168,7 @@
     },
     {
       "path": "src/is/fivefivefive/ACGN/asg/AugmentedNode.java",
-      "sha256": "7c71efd9d7dfff589564399b5b850b6eb8d6a39e70c055654d07bf5c5be898c7"
+      "sha256": "76b0df7af158752dc7acb0a69de0e6bd7cfeda582c8dda78f9b6e5c1c6891f57"
     },
     {
       "path": "src/is/fivefivefive/ACGN/asg/MASGEdge.java",
@@ -375,8 +375,20 @@
       "sha256": "306ebd34ebd0f04fb6f64360bbf9ca70b72fb244aacb23b12dd5e5ce064e15e4"
     },
     {
+      "path": "src/is/fivefivefive/ACGN/visitor/BranchCallSafety.java",
+      "sha256": "4356ef1191b09e4228aa81031c00d913fce5338340f9a576cd9a80f9cf5291e8"
+    },
+    {
+      "path": "src/is/fivefivefive/ACGN/visitor/CallableSignatures.java",
+      "sha256": "d19b7ce955056949055f80eafcdac6d3bf21357c3d0248f88a32a53be922ee8f"
+    },
+    {
+      "path": "src/is/fivefivefive/ACGN/visitor/CompiledImports.java",
+      "sha256": "ebc975e55dc33d86a88aa21ab2aae26870cf8dd222ed10d99352a5539dd14228"
+    },
+    {
       "path": "src/is/fivefivefive/ACGN/visitor/MASGVisitor.java",
-      "sha256": "39d035ee349abb2a679708403353082b0192f3e5e3a449dc758b1e59beb1ebf8"
+      "sha256": "95eb878302f4016cb0eac81752ea8bb5c2bf4141c05c82234317c0a826077fba"
     },
     {
       "path": "src/is/fivefivefive/AlloyDataProcessor/ASGOutputer.java",
@@ -427,12 +439,20 @@
       "sha256": "4b485472cee8d4dbfde0b990120f5435339cdd7b583ce894cc0fb9f7bf2f749f"
     },
     {
+      "path": "src/is/fivefivefive/CanDis/AmbientJoinReplayRegressionTest.java",
+      "sha256": "7b25e23be595ccd1099cc011eda588dbfe7b4589d0c4399231978392eaa4a534"
+    },
+    {
       "path": "src/is/fivefivefive/CanDis/AssuranceTestExecutionCoverageTest.java",
       "sha256": "df99079edecc7d765930912ee01b9217731d8310605066e4aa0cd22baf97828a"
     },
     {
       "path": "src/is/fivefivefive/CanDis/AstWrapperErasureTest.java",
       "sha256": "477dc5ec8259d82b1034450250e9058e3351f532a6989464a3d6114c35b9e657"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/AtomicReplayRegressionTest.java",
+      "sha256": "17a9ca7dc0b7eb83a5ebf4d42d9e735c409f1f0faacc745845a263ce5830109c"
     },
     {
       "path": "src/is/fivefivefive/CanDis/AugmentedPrelude.java",
@@ -467,6 +487,10 @@
       "sha256": "e6566925c6975425c2dfdc5add8ca594ba176fabb33293f0d78500094249e1ff"
     },
     {
+      "path": "src/is/fivefivefive/CanDis/BinderReplayRegressionTest.java",
+      "sha256": "0a07c1cfad07fb8434c6bd1cf07cdac5e82f9fd38820444830477546571ca8db"
+    },
+    {
       "path": "src/is/fivefivefive/CanDis/BothLocalPaidReplayTest.java",
       "sha256": "d8b6c1676709e895ad0ef42fe132fa62934c4567a797f5bd09c359bfad74d1a3"
     },
@@ -477,6 +501,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/BoundVariableShorterReplayTest.java",
       "sha256": "33004cc44676c21a76a8f728761398e2289315b2e0c9b18c9554b790f8226451"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/BranchReplayRegressionTest.java",
+      "sha256": "2109003823a2f9ed3e13a0e3d553e76c6cdce55435f1a0e6f25c3b2c74ea5b99"
     },
     {
       "path": "src/is/fivefivefive/CanDis/BuiltinIdentityRegressionTest.java",
@@ -493,6 +521,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/CallOperandReplayTest.java",
       "sha256": "00298388717a894e3175663a27f121921f93a1f59a2ccfe06c028370433bfd2b"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/CallRenderingRegressionTest.java",
+      "sha256": "873b4bc81828991037c9c0d4de45ae94c6b134aba5358266be9139b0796e31c9"
     },
     {
       "path": "src/is/fivefivefive/CanDis/Canonical.java",
@@ -512,7 +544,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/CanonicalBacktranslator.java",
-      "sha256": "dd8bb253f4c9e8b1379b35dce8fe36af1a25105a1d4e32954094a246cab7de39"
+      "sha256": "3bc6c50d4a52a2f315965f046a31534d82c6bf5bbd2b49d4a1c0eac5f2e87e5f"
     },
     {
       "path": "src/is/fivefivefive/CanDis/CanonicalBacktranslatorTest.java",
@@ -596,7 +628,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/DatasetConventions.java",
-      "sha256": "6b64af3ca3f90dcc8c68acd9f4c7f93c3467c2b75be7b2bf3f1a2e16c4b94f65"
+      "sha256": "1ff416df941699731836ac7c381a4d01ec6a266c0335dc8f5ffb14821d3bd06a"
     },
     {
       "path": "src/is/fivefivefive/CanDis/DeclarationKeepTransportTest.java",
@@ -668,7 +700,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/EGraphSaturationTest.java",
-      "sha256": "acf70a00ed40660ed504ae30f55af1a96fc784e33c01a57a39cc46b215d92bdb"
+      "sha256": "b0360ec59489650d97b99e68f320ea655e96c4bf58ed01cf616baffd56ab3b46"
     },
     {
       "path": "src/is/fivefivefive/CanDis/EGraphSemanticSoundnessCheck.java",
@@ -717,6 +749,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/FastTemporalReferenceTest.java",
       "sha256": "5cb165063088d0036205810487a256be229b664f820e383ea48d8b23e12f085c"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/FieldBoundsTest.java",
+      "sha256": "241ffdf21c7f8e3fb4c0130d59a00cd258797777c4dcf77cff7e7203c01edbf6"
     },
     {
       "path": "src/is/fivefivefive/CanDis/FirstIncidentReplayTest.java",
@@ -899,6 +935,10 @@
       "sha256": "47f5040df81b9c22566d5563eb8543f75c2e5767aeffbd41ee0aacf3cf1b00b4"
     },
     {
+      "path": "src/is/fivefivefive/CanDis/NativeDomainGuardReplayTest.java",
+      "sha256": "e4482948c5e0652b735b9117cdcc41733579de42a086817dd0700cda4faa0ca9"
+    },
+    {
       "path": "src/is/fivefivefive/CanDis/NativeOperationComparison.java",
       "sha256": "4428c5cf59ebae246e5021616ed2a06ba1516d61aa3260af62ec032b87755935"
     },
@@ -925,6 +965,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/NullarySourceCallTest.java",
       "sha256": "5dbc0c201b47979eecf60e343b4a3f217e2dd383042f18b3dbdd84110904ded5"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/NumericReplayRegressionTest.java",
+      "sha256": "88d44cf2437909c5e8670913ac87db177f5d601972615369abaf6c87d75f3710"
     },
     {
       "path": "src/is/fivefivefive/CanDis/OnePaidDeclarationShorterReplayTest.java",
@@ -1013,6 +1057,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/PrimaryAlternativeCongruenceTest.java",
       "sha256": "fe31c7c0fe1484681e8769f8f87bb7caab73c28cf323f1053c19c691c105972c"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/PrinterDomainsRegressionTest.java",
+      "sha256": "98d44339baf966420a96d216fcf61566f12c92ce947982478ab83567f8534622"
     },
     {
       "path": "src/is/fivefivefive/CanDis/ProductShorterReplayTest.java",
@@ -1195,6 +1243,10 @@
       "sha256": "0d54096969aef9c85e56e09dc354769a66b9a5d63f70388a5b879ec58e637182"
     },
     {
+      "path": "src/is/fivefivefive/CanDis/TemporalReplayRegressionTest.java",
+      "sha256": "35650876c10a589098241d96a7a7ee862ed855985f11010cdb46d641dd3cb820"
+    },
+    {
       "path": "src/is/fivefivefive/CanDis/TheoryLawPolicyRegressionTest.java",
       "sha256": "e8e78e18b8edd6357c4175095fd73c6604daf405e212cb63e3ca6d67bfaf465a"
     },
@@ -1205,6 +1257,10 @@
     {
       "path": "src/is/fivefivefive/CanDis/UnaryPortMetadataTest.java",
       "sha256": "29887e457be148716cc80dd5db20bf65be845ce8fa092e555e3aa607c7a9beb7"
+    },
+    {
+      "path": "src/is/fivefivefive/CanDis/UnarySetReplayRegressionTest.java",
+      "sha256": "77f04b67115b9de9298ba98ee6c3e5e8f6fa951a5f08398b7938d04ffc936523"
     },
     {
       "path": "src/is/fivefivefive/CanDis/UniversalDeclarationProjectionTest.java",
@@ -1491,12 +1547,16 @@
       "sha256": "e4b9a6c0454954a57cd859881be748dda9c5fba7eb60d3841de7fdaf178591be"
     },
     {
+      "path": "src/is/fivefivefive/CanDis/core/BranchExpansion.java",
+      "sha256": "21bcd62d6bdc68f509252f3b2ae66acaedd8ec4f4f83e49a61d25a2a2ad03e30"
+    },
+    {
       "path": "src/is/fivefivefive/CanDis/core/CallMetadata.java",
       "sha256": "e6545555d4f09f91e5ec2e16b98cc4cd2b649f682ce3e59dfa41e081f980f339"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/CanonicalDistance.java",
-      "sha256": "fbe1fb6b8f109c8a1d29d9f79dd56b9a73a98e9cdbb85a85182cce56b2e62dde"
+      "sha256": "4644dba37f36f31ac4f18f73984c9183a9a93b67d957759b8cce49dbd90df2df"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/ClosedCallEvidence.java",
@@ -1520,11 +1580,11 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/EGraphNode.java",
-      "sha256": "cac2a98e61579d328e3418e90a6d7b33c91b9044e4e087dda4f0738871a230a5"
+      "sha256": "9d0e7e0fe644ef9958c2cc66a2b86950adf2a241e59e6f74e18d1c60aa278c27"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/FastBinderOrbit.java",
-      "sha256": "c209c278607b6847c41bff9c93d334b0568fd387884b15848fafb225a0132f09"
+      "sha256": "b4c8a3117cb2859df3d8bc603185500f75e5f3a318246e70d730940aca90d688"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/FastChainGeometry.java",
@@ -1640,11 +1700,11 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/NormalForm.java",
-      "sha256": "f91e2a90f9ad46679ea865a1ed510ff36ea57847774c65f33d83c0ac85bb9a40"
+      "sha256": "0196248bb1cab0abf0ff110eb560d33157d2655b1ad8c16a24cda9da555b4816"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/NormalizedRelationType.java",
-      "sha256": "8040f51c1e9882d30b46bf32277fd09b71ff7d60a5cf39be617600468fad8d08"
+      "sha256": "563ee90b1d22c1ce8199ca7a8b4e226521a77d9d83d2e71a4abffa6da668ffa2"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/OnePaidDeclarationAlignmentTest.java",
@@ -1664,7 +1724,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/QuantiVar.java",
-      "sha256": "5bce18ec6c7411684e6a4c7bf9ca505d744cde637b282e88bcceb96c8811c466"
+      "sha256": "d188f474f1e06ac84cfb132f4fd40c20eec6a702a0a58ae65cb1024b0d78a7b6"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/RelationalAlgebraRules.java",
@@ -1724,7 +1784,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/TemporalOccurrenceAccountingTest.java",
-      "sha256": "343d7b728308ed0ee9e7628d6fbefbff22178fe4f520ac262f3e237e7924bf23"
+      "sha256": "a4c54f977e7b0ae2974973d01279add121de4fd7c5b690e0f95f1f7893a6056b"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/TemporalReachabilityTest.java",
@@ -1820,7 +1880,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/ir/IRAgent.java",
-      "sha256": "b010aeeb254dca350eb5c9a4ea7f900b22def7d83887bf858700d80f7db413bd"
+      "sha256": "d42581700739dee7878a597015ae912830e92bf1df1da3b41760a1ea0aae39f3"
     },
     {
       "path": "src/is/fivefivefive/CanDis/macros/ModelEnv.java",
@@ -1904,7 +1964,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/metric/RepairProjection.java",
-      "sha256": "b420979ef6ce6baaff879c9ca4b344ec0a54abe1dc6c311118dd17eaeeb143ea"
+      "sha256": "321fe714128c170021c2f0bf2bb13ab1ae8b4d990c9dec88cb281dc01c71d3b0"
     },
     {
       "path": "src/is/fivefivefive/CanDis/metric/RepairProjectionPermutationTest.java",
@@ -2380,7 +2440,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/GuardedJoinCertificate.java",
-      "sha256": "173ac93fb1a19cde75e02ff98d328ca056b56b7ad42305032057353a570595d7"
+      "sha256": "1a66c2b289d248ac093ca3dbae641b15fd02bf2e70c68dd680dfcad4c1a0ffcb"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/GuardedJoinChainRegressionTest.java",
@@ -2644,7 +2704,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TheoryAlloyAdapter.java",
-      "sha256": "4b28a5b29e8c626a2692b46eaa7dd36dfbf69df054986d81b8a9df1233819226"
+      "sha256": "e5eabdac0810647c2c6c6339a6088c22644f1fd6004bdca9ab59e600a9f40c44"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TheoryCanonicalizationTest.java",
@@ -2780,15 +2840,19 @@
     },
     {
       "path": "src/parser/ast/nodes/ModelUnit.java",
-      "sha256": "69160a69e5df8131baf8ed48ae0ca292657b401046385c3598dcfdde8cff6306"
+      "sha256": "27bb6f36d3a411905030bc32ab226917f894b93c3b79e1a381e7e7dc26b1bfb8"
     },
     {
       "path": "src/parser/ast/nodes/ResolvedBindingOrigins.java",
-      "sha256": "b8fabd2204cfc8021370efab97f4fadf7a9a2739efe8e64cbb5cf6eb0534f6e0"
+      "sha256": "321dfa5be6a79a95b5b2b343a72bcd1a2b373a1114a674b0d64bfe29e78a69e7"
     },
     {
       "path": "src/parser/ast/nodes/ResolvedCallOrigins.java",
-      "sha256": "b97f02e5e629e33e83f0f4a2905b78d9527e2055463cd29ec0887fd97ffc66c0"
+      "sha256": "7614e1e3fe245c197399ab4062045a0971810e7cb2e58002e4da5fe11ff0a20b"
+    },
+    {
+      "path": "src/parser/ast/nodes/ResolvedNumericCasts.java",
+      "sha256": "4c97f4f9ff51acf719c620790c6b8bbcc4caa3958a3251b0e1ea9577cac27acd"
     },
     {
       "path": "src/parser/util/AlloyUtil.java",
@@ -2802,27 +2866,27 @@
       "files": [
         {
           "path": "src/is/fivefivefive/ACGN/asg/AugmentedNode.java",
-          "baseSha256": "44defa681762d3448dc502095470d9c49a5df72b39da3aea582d2fa48ba533d2"
+          "baseSha256": "594f4a0c75c100813d3ff7c245e9bfe16790106ca2fa7528009020cd89810ebd"
         },
         {
           "path": "src/is/fivefivefive/ACGN/visitor/MASGVisitor.java",
-          "baseSha256": "cadd91939dd587181817e6ae032c40f66b92c1bb09c33f543099cf18b5634d0d"
+          "baseSha256": "01b2feb8fd0f45202dc4cefe393aac42a15536788016661f3f22fbcc40b0b219"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/EGraphNode.java",
-          "baseSha256": "39feac17fd9962909ea0aa48f279f27ee7f31cf3543bbd3d3d747acd1fe69a96"
+          "baseSha256": "378c3fec0f0d6b97911d8cc73638ca836caec29d6f5a7a7cefe76e34cad0054a"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/NormalForm.java",
-          "baseSha256": "e63f26c91fb3118e4e7c80c0d1454a50ab5f604709b93e294ed86c60dc736bd7"
+          "baseSha256": "fa410eb6b0ab003f8bf4b4f80255f10e4918ce6b71ca5fe4bf89a71e899adf8e"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/QuantiVar.java",
-          "baseSha256": "7fe2007b4ddecae01ac79763f530f7a13e2013fbc776fc120c27ec234d2feac3"
+          "baseSha256": "019808735715f792c09d3f0004bbcbb6ca679bd55558129abeff4764b07ed7bf"
         },
         {
           "path": "src/is/fivefivefive/CanDis/ir/IRAgent.java",
-          "baseSha256": "057dee6e9bbae3f110f5ea263089573321cba6c3f3b254ee7fc39f7051c6ed60"
+          "baseSha256": "3f9c397d7ead08e8a7f8138e19231c4cd60328f6cc1e47a3d4248209851ec38b"
         }
       ]
     },
@@ -2832,7 +2896,7 @@
       "files": [
         {
           "path": "src/is/fivefivefive/CanDis/core/CanonicalDistance.java",
-          "baseSha256": "bc24969fd1430e4151979196718023b0a33b2bbb2502c1d9ad7a558a35b72a4c"
+          "baseSha256": "6ed8054d3d3d64a9bb9ee21de55092760a9e60482f3c00303d513417d670f544"
         }
       ]
     },
@@ -2842,7 +2906,7 @@
       "files": [
         {
           "path": "src/is/fivefivefive/ACGN/asg/AugmentedNode.java",
-          "baseSha256": "44defa681762d3448dc502095470d9c49a5df72b39da3aea582d2fa48ba533d2"
+          "baseSha256": "594f4a0c75c100813d3ff7c245e9bfe16790106ca2fa7528009020cd89810ebd"
         },
         {
           "path": "src/is/fivefivefive/CanDis/WorkBudget.java",
@@ -2858,7 +2922,7 @@
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/CanonicalDistance.java",
-          "baseSha256": "bc24969fd1430e4151979196718023b0a33b2bbb2502c1d9ad7a558a35b72a4c"
+          "baseSha256": "6ed8054d3d3d64a9bb9ee21de55092760a9e60482f3c00303d513417d670f544"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/CoScopedDeclarationSelection.java",
@@ -2866,11 +2930,11 @@
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/EGraphNode.java",
-          "baseSha256": "39feac17fd9962909ea0aa48f279f27ee7f31cf3543bbd3d3d747acd1fe69a96"
+          "baseSha256": "378c3fec0f0d6b97911d8cc73638ca836caec29d6f5a7a7cefe76e34cad0054a"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/FastBinderOrbit.java",
-          "baseSha256": "d282e04868e680d2767d5b7f25928a50d299f799ce59198976163f731e4aadc3"
+          "baseSha256": "8011c63c7b697587a25e489aefebd4c102b267dea2c5949f7a2e1a6e9bf1782a"
         },
         {
           "path": "src/is/fivefivefive/CanDis/core/FastGroupedDeclarationOrbit.java",
@@ -2922,7 +2986,7 @@
         },
         {
           "path": "src/is/fivefivefive/CanDis/ir/IRAgent.java",
-          "baseSha256": "057dee6e9bbae3f110f5ea263089573321cba6c3f3b254ee7fc39f7051c6ed60"
+          "baseSha256": "3f9c397d7ead08e8a7f8138e19231c4cd60328f6cc1e47a3d4248209851ec38b"
         },
         {
           "path": "src/is/fivefivefive/CanDis/metric/MatrixReplay.java",
@@ -2936,15 +3000,19 @@
     },
     {
       "id": "bundled-library-call-signatures",
-      "description": "Pin all 174 public signatures in the bundled Alloy utility sources, preserve opaque ordered CALLs, normalize host separators only in module filename metadata, and resolve public nested imports using parser-authenticated declarations and full instantiation paths. Keep bundled sources unchanged; update the Alloy 6.2 signature census (private boolean/subset_ is excluded).",
+      "description": "Pin 174 public Alloy library signatures. Check compiled declarations and call occurrences, normalize host separators only in module filenames and preserve full nested instantiation paths for unique declarations. Exclude private calls from the Alloy 6.2 census.",
       "files": [
         {
           "path": "src/is/fivefivefive/ACGN/alloy/AlloyLibraryCallableLedger.java",
-          "baseSha256": "16ab37ef43e4dd1b3ceea5fcb71ecc9cb109eef8fbfd27c9aa21d59e09960191"
+          "baseSha256": "a43f9a66a8ffb8161b02ea48efb96a7f1f6fbaf6aa1b6f1044bfbee4de331704"
+        },
+        {
+          "path": "src/is/fivefivefive/ACGN/visitor/CompiledImports.java",
+          "baseSha256": "dd056662d97a677eceaff05591da3aa94c93b73b8da381b97cc37ece31ffa63d"
         },
         {
           "path": "src/is/fivefivefive/ACGN/visitor/MASGVisitor.java",
-          "baseSha256": "cadd91939dd587181817e6ae032c40f66b92c1bb09c33f543099cf18b5634d0d"
+          "baseSha256": "01b2feb8fd0f45202dc4cefe393aac42a15536788016661f3f22fbcc40b0b219"
         },
         {
           "path": "src/is/fivefivefive/CanDis/CallAuthorityTransitionsRegressionTest.java",
@@ -2953,7 +3021,7 @@
       ]
     }
   ],
-  "previousUpstreamCommit": "e618529d7105c8bc0af148062a0972f0f46931e6",
+  "previousUpstreamCommit": "9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d",
   "astViewVersion": "acgn-semantic-ast-noop-body-erasure-v1",
-  "upstreamTag": "v3.8"
+  "upstreamTag": "v3.8.2"
 }

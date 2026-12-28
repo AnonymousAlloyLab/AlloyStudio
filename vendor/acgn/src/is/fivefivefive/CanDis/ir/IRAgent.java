@@ -437,7 +437,7 @@ public class IRAgent {
             var name = selected.source.label.replaceFirst("^this/", "");
             var visitor = new MASGVisitor(new GlobalVariables(),Set.of(name),selected.module);
             visitor.visit(ModelUnit.normalized(selected),null);
-            this.graph = java.util.Objects.requireNonNull(visitor.getForest().get(visitor.getForestId(name)));
+            this.graph = java.util.Objects.requireNonNull(visitor.getForest().get(visitor.getForestId(selected.source)));
             this.predicateRules = selected.steps;
         } else {
             this.graph = graph;
@@ -927,7 +927,13 @@ public class IRAgent {
     public static final class EndpointOccurrence {
         private final EGraphNode node;
         private final CallSymbol source;
-        private EndpointOccurrence(EGraphNode node, CallSymbol source) { this.node = node; this.source = source; }
+        private final boolean branchSafe;
+        private EndpointOccurrence(EGraphNode node, CallSymbol source, boolean branchSafe) {
+            this.node = node;
+            this.source = source;
+            this.branchSafe = branchSafe;
+        }
+        public boolean branchSafe() { return branchSafe; }
         public EGraphNode node() { return node; }
         public CallSymbol source() { return source; }
     }
@@ -973,9 +979,15 @@ public class IRAgent {
         }
         eGraphNode.setSourceType(symbol.getType());
         eGraphNode.setExactAlloyType(exactType);
+        if (symbol instanceof ConstSymbol literal && literal.getKind() == ConstSymbol.Kind.STRING) {
+            eGraphNode.attachStringLiteral(literal);
+        }
         if (symbol instanceof FieldRelation field) eGraphNode.attachFieldOccurrence(new FieldOccurrence(eGraphNode, field));
-        if (symbol instanceof CallSymbol call && call.endpointPredicate() != null)
-            eGraphNode.attachEndpointCall(new EndpointOccurrence(eGraphNode, call));
+        if (symbol instanceof CallSymbol call) {
+            boolean safe = sourceNode.isBranchSafeCall(graph, call);
+            if (safe || call.endpointPredicate() != null)
+                eGraphNode.attachEndpointCall(new EndpointOccurrence(eGraphNode, call, safe));
+        }
         if (eGraphNode.getOpcode() == Opcode.VARIABLE) {
             if (symbol instanceof VarSymbol) {
                 String lexicalIdentity = ((VarSymbol) symbol).getHashName();
@@ -985,9 +997,14 @@ public class IRAgent {
                 eGraphNode.setAlphaName(symbol.getName());
             }
         }
-        if (symbol instanceof SigSymbol
-                && ((SigSymbol) symbol).hasParserSignatureAuthority()) {
-            eGraphNode.attachParserSignatureEvidence((SigSymbol) symbol);
+        if (symbol instanceof SigSymbol signature && signature.hasParserSignatureAuthority()) {
+            // A subset of Int retains its own identity, but INT is not a full unary carrier.
+            if (exactType != null && exactType.kind() == ExactAlloyType.Kind.INT
+                    && eGraphNode.getOpcode() == Opcode.GLOBALBINDING
+                    && signature.parserExactType().sameOccurrenceEvidenceAs(exactType)) {
+                return;
+            }
+            eGraphNode.attachParserSignatureEvidence(signature);
         }
     }
 

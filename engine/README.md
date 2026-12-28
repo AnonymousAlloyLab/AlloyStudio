@@ -1,6 +1,6 @@
 # AlloyStudio feedback engine
 
-Canonical feedback uses [ACGN / CanDis v3.8](https://github.com/AlexandervonWu/ACGN/tree/9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d)
+Canonical feedback uses [ACGN / CanDis v3.8.2](https://github.com/AlexandervonWu/ACGN/tree/37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab)
 and its Fast Rewrite metric `typed-fast-distance-v54-predicate-rules`.
 The [vendor manifest](../vendor/acgn/snapshot.json) records the tagged commit,
 file hashes and local changes for source locations, rendering, request limits
@@ -12,8 +12,13 @@ without including another predicate in its equivalence class. For example,
 given `sig A { r: set A }`, the predicates `all x,y:A | x->y in r` and
 `r = A->A` now have distance zero. Adding `or x=y` to the quantified body
 allows diagonal tuples to be absent, so the rewrite no longer applies.
-Canonical distances, nearest references and displayed edits can change
-from v3.5. Raw AST feedback still compares the original syntax trees.
+
+Version 3.8.2 preserves the parser's choice of overloaded declaration,
+numeric conversions and the exact contents of string literals. For example,
+given `sig Box { nums: set Int }`, `sum b.nums = 0` compares a sum to zero
+while `b.nums = 0` tests equality with the singleton set containing zero.
+The two predicates now receive a positive Canonical distance. Raw AST
+feedback still compares the original syntax trees.
 
 Build with `./engine/build.sh`. Python 3.10+, a JDK 17+ with `javac`, and
 `vendor/acgn/{src,lib}` are required. The entry point uses the shared
@@ -172,10 +177,13 @@ With the bundled catalogue, `python3 scripts/check_catalogue_feedback.py`
 checks every full reference pool using the oracle and a selected learner
 draft in both feedback modes (724 requests across 181 exercises).
 It also checks the 181 draft minima and all three cost components against
-a digest generated with an independent build of the unmodified v3.8 tag.
+a digest generated with an independent build of the unmodified v3.8.2 tag.
 The baseline uses the [selected drafts](../benchmarks/alloy4fun/protocol/quality-selection-181.json)
 and all 7,731 catalogue references. The digest covers the exercise ID, pool
-size, distance, temporal cost, quantifier cost and matrix cost in that order.
+size, distance, temporal cost, quantifier cost and matrix cost in that order. Compared
+with v3.8, 171 selected drafts kept the same minimum, eight increased and
+two decreased. The catalogue check pins the v3.8.2 digest separately
+because both versions use the same Fast Rewrite metric name.
 
 ## Behavioral rewards and retained instances
 

@@ -31,6 +31,13 @@ public class ModelUnit extends Node {
 
   private final transient IdentityHashMap<Predicate,Func> sources = new IdentityHashMap<>();
 
+  private final transient IdentityHashMap<PredOrFun,Func> declarations = new IdentityHashMap<>();
+
+  /** Parser-selected declaration identity, independent of eligibility for body rewrites. */
+  public final Func resolvedDeclaration(PredOrFun declaration) {
+    return declarations == null ? null : declarations.get(declaration);
+  }
+
   public final Func original(Predicate declaration) {
     return sources == null ? null : sources.get(declaration);
   }
@@ -62,9 +69,12 @@ public class ModelUnit extends Node {
         }
         Predicate predicate = new Predicate(this, selected);
         predDeclList.add(predicate);
+        declarations.put(predicate, func);
         if (replacement == null && func.count() == 0) sources.put(predicate,func);
       } else {
-        funDeclList.add(new Function(this, func));
+        Function function = new Function(this, func);
+        funDeclList.add(function);
+        declarations.put(function, func);
       }
     }
     this.factDeclList = createFactDeclList(module.getAllFacts().makeConstList());

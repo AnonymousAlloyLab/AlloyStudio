@@ -9,7 +9,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
+import is.fivefivefive.ACGN.alloy.CallSymbol;
+import is.fivefivefive.ACGN.alloy.ExactAlloyType;
+import is.fivefivefive.ACGN.alloy.SigSymbol;
 import is.fivefivefive.ACGN.asg.Multigraph;
 import is.fivefivefive.CanDis.ir.IRAgent;
 import is.fivefivefive.CanDis.core.EGraphNode;
@@ -30,6 +34,11 @@ import is.fivefivefive.CanDis.core.QuantiVar.Quantifier;
 public final class CanonicalBacktranslator {
     private static final String TRUE_FORMULA = "(none = none)";
     private static final String FALSE_FORMULA = "(none != none)";
+    private static final String NAME = "[\\p{L}_][\\p{L}\\p{N}_\"]*";
+    // RelationEndpointPredicate.canonicalIdentity, after direction normalization.
+    private static final Pattern ENDPOINT = Pattern.compile(
+            "@endpoint/.+?/alloy/signature/((?:" + NAME + "/)*" + NAME + ")/("
+                    + NAME + ")/(incoming|outgoing)");
 
     private CanonicalBacktranslator() {
     }
@@ -103,22 +112,12 @@ public final class CanonicalBacktranslator {
             return TRUE_FORMULA;
         }
         Map<String, String> aliases = aliasesWithBindings(inheritedAliases, normalForm.getMatrixQuantiVars());
-        Map<String, String> temporal = temporalChildrenFormula(
-                normalForm.getTemporalChildren(), aliases);
-        aliases.putAll(temporal);
-        Set<String> referencedTemporal = temporalReferences(normalForm.getMatrixEGraph());
-        List<String> parts = new ArrayList<>();
-        String matrix = matrixFormula(normalForm.getMatrixEGraph(), aliases);
-        if (!isTrue(matrix)) {
-            parts.add(matrix);
-        }
-        for (Map.Entry<String, String> entry : temporal.entrySet()) {
-            if (!referencedTemporal.contains(entry.getKey()) && !isTrue(entry.getValue())) {
-                parts.add(entry.getValue());
-            }
-        }
-        String body = parts.isEmpty() ? TRUE_FORMULA : parenthesizedJoin(parts, "and");
-        return applyQuantifiers(normalForm.getMatrixQuantiVars(), body);
+        // The certificate can retain phases that the live matrix no longer uses.
+        // Children supply substitutions for REF nodes, never additional conjuncts.
+        EGraphNode matrix = normalForm.getMatrixEGraph();
+        aliases.putAll(temporalChildrenFormula(
+                normalForm.getTemporalChildren(), aliases, temporalReferences(matrix)));
+        return applyQuantifiers(normalForm.getMatrixQuantiVars(), matrixFormula(matrix, aliases));
     }
 
     private static Map<String, String> aliasesWithBindings(Map<String, String> inherited, List<QuantiVar> bindings) {
@@ -137,7 +136,8 @@ public final class CanonicalBacktranslator {
 
     private static Map<String, String> temporalChildrenFormula(
             List<NormalForm> children,
-            Map<String, String> aliases) {
+            Map<String, String> aliases,
+            Set<String> references) {
         Map<String, String> parts = new LinkedHashMap<>();
         if (children == null) {
             return parts;
@@ -147,19 +147,22 @@ public final class CanonicalBacktranslator {
             TemporalOp op = child.getTemporalOp();
             if (i + 1 < children.size() && isLeftBinaryTemporal(op)
                     && matchingRightBinaryTemporal(op) == children.get(i + 1).getTemporalOp()) {
-                parts.put("temporal[" + i + ":2]",
-                        "(" + formula(child, aliases) + " " + binaryTemporalName(op) + " "
-                                + formula(children.get(i + 1), aliases) + ")");
+                String key = "temporal[" + i + ":2]";
+                if (references.contains(key)) {
+                    parts.put(key, "(" + formula(child, aliases) + " " + binaryTemporalName(op) + " "
+                            + formula(children.get(i + 1), aliases) + ")");
+                }
                 i++;
             } else {
-                parts.put("temporal[" + i + ":1]", temporalFormula(child, aliases));
+                String key = "temporal[" + i + ":1]";
+                if (references.contains(key)) parts.put(key, temporalFormula(child, aliases));
             }
         }
         return parts;
     }
 
     private static String temporalFormula(NormalForm normalForm, Map<String, String> aliases) {
-        String body = formulaWithoutTemporalSiblings(normalForm, aliases);
+        String body = formula(normalForm, aliases);
         switch (normalForm.getTemporalOp()) {
             case BEFORE:
                 return "(before " + body + ")";
@@ -178,26 +181,6 @@ public final class CanonicalBacktranslator {
         }
     }
 
-    private static String formulaWithoutTemporalSiblings(NormalForm normalForm, Map<String, String> inheritedAliases) {
-        Map<String, String> aliases = aliasesWithBindings(inheritedAliases, normalForm.getMatrixQuantiVars());
-        Map<String, String> temporal = temporalChildrenFormula(
-                normalForm.getTemporalChildren(), aliases);
-        aliases.putAll(temporal);
-        Set<String> referencedTemporal = temporalReferences(normalForm.getMatrixEGraph());
-        List<String> parts = new ArrayList<>();
-        String matrix = matrixFormula(normalForm.getMatrixEGraph(), aliases);
-        if (!isTrue(matrix)) {
-            parts.add(matrix);
-        }
-        for (Map.Entry<String, String> entry : temporal.entrySet()) {
-            if (!referencedTemporal.contains(entry.getKey()) && !isTrue(entry.getValue())) {
-                parts.add(entry.getValue());
-            }
-        }
-        String body = parts.isEmpty() ? TRUE_FORMULA : parenthesizedJoin(parts, "and");
-        return applyQuantifiers(normalForm.getMatrixQuantiVars(), body);
-    }
-
     private static String applyQuantifiers(List<QuantiVar> bindings, String body) {
         if (bindings == null || bindings.isEmpty()) {
             return body;
@@ -206,7 +189,7 @@ public final class CanonicalBacktranslator {
         for (int i = bindings.size() - 1; i >= 0;) {
             QuantiVar current = bindings.get(i);
             int start = i;
-            while (start - 1 >= 0 && sameDeclGroup(bindings.get(start - 1), current)) {
+            while (start > 0 && sameQuantifier(bindings.get(start - 1), current)) {
                 start--;
             }
             result = quantify(bindings.subList(start, i + 1), result);
@@ -215,7 +198,25 @@ public final class CanonicalBacktranslator {
         return result;
     }
 
+    private static boolean sameQuantifier(QuantiVar left, QuantiVar right) {
+        if (left.getQuantifier() != right.getQuantifier()) return false;
+        return switch (left.getQuantifier()) {
+            case ONE, LONE, NOTONE, NOTLONE -> left.sharesParsedQuantifierWith(right)
+                    || sameDeclGroup(left, right);
+            default -> sameDeclGroup(left, right);
+        };
+    }
+
     private static boolean sameDeclGroup(QuantiVar left, QuantiVar right) {
+        // Equal carrier types do not make two nested counts a tuple count.
+        switch (left.getQuantifier()) {
+            case ONE, LONE, NOTONE, NOTLONE:
+                if (left.getBindingPath().isEmpty()
+                        || !left.getBindingPath().equals(right.getBindingPath())) return false;
+                break;
+            default:
+                break;
+        }
         return left.getQuantifier() == right.getQuantifier()
                 && left.getCardinality() == right.getCardinality()
                 && left.getDisjointnessClass() == right.getDisjointnessClass()
@@ -225,7 +226,16 @@ public final class CanonicalBacktranslator {
 
     private static String quantify(List<QuantiVar> bindings, String body) {
         QuantiVar first = bindings.get(0);
-        String decl = decl(bindings);
+        List<String> declarations = new ArrayList<>();
+        for (int start = 0; start < bindings.size();) {
+            int end = start + 1;
+            while (end < bindings.size() && sameDeclGroup(bindings.get(start), bindings.get(end))) {
+                end++;
+            }
+            declarations.add(decl(bindings.subList(start, end)));
+            start = end;
+        }
+        String decl = String.join(", ", declarations);
         switch (first.getQuantifier()) {
             case ALL:
                 return "(all " + decl + " | " + body + ")";
@@ -256,7 +266,7 @@ public final class CanonicalBacktranslator {
         }
         String disj = first.isDisj() && bindings.size() > 1 ? "disj " : "";
         return disj + String.join(", ", names) + ": "
-                + cardinalityPrefix(first.getCardinality()) + alloyType(carrierTypeName(first));
+                + cardinalityPrefix(first) + carrierTypeName(first);
     }
 
     private static String matrixFormula(EGraphNode node) {
@@ -274,7 +284,15 @@ public final class CanonicalBacktranslator {
             case VARIABLE:
                 return variableName(node, aliases);
             case GLOBALBINDING:
-                return alloyName(firstNonEmpty(node.getSourceName(), node.getSourceType()));
+                String name = alloyName(firstNonEmpty(node.getSourceName(), node.getSourceType()));
+                var type = node.getExactAlloyType();
+                if ("none".equals(name) && SigSymbol.BUILTIN_NONE_IDENTITY.equals(node.getSemanticIdentity())
+                        && relationArity(type) > 1) {
+                    return "(" + String.join(" -> ", Collections.nCopies(type.relationArity(), "none")) + ")";
+                }
+                String owner = type == null ? null : type.overloadedFieldOwner(name);
+                // Resolve this leaf before a surrounding intersection can select a different overload.
+                return owner == null ? name : "(let _field = (" + owner + " <: " + name + ") | _field)";
             case CONSTANT:
                 return constantName(node);
             case REF:
@@ -310,8 +328,9 @@ public final class CanonicalBacktranslator {
             case PRIME:
                 return postfixSymbol(node, "'", aliases);
             case CAST2INT:
+                return unaryPrefix(node, "sum", aliases);
             case CAST2SIGINT:
-                return matrixFormula(firstChild(node), aliases);
+                return "Int[" + matrixFormula(firstChild(node), aliases) + "]";
             case AND:
                 return infix(node, "and", aliases);
             case OR:
@@ -371,13 +390,15 @@ public final class CanonicalBacktranslator {
             case INTERSECT:
                 return infix(node, "&", aliases);
             case PLUS:
-            case IPLUS:
                 return infix(node, "+", aliases);
+            case IPLUS:
+                return infix(node, "fun/add", aliases);
             case PLUSPLUS:
                 return infix(node, "++", aliases);
             case MINUS:
-            case IMINUS:
                 return infix(node, "-", aliases);
+            case IMINUS:
+                return infix(node, "fun/sub", aliases);
             case MUL:
                 return infix(node, "*", aliases);
             case DIV:
@@ -477,6 +498,9 @@ public final class CanonicalBacktranslator {
             return TRUE_FORMULA;
         }
         String result = parts.get(parts.size() - 1);
+        // Alloy reads x.f[y] as f[x,y]. Only the initial right operand is
+        // exposed here, since each subsequent join is already grouped.
+        if (parts.size() > 1) result = protectApplication(result);
         for (int i = parts.size() - 2; i >= 0; i--) {
             result = "(" + parts.get(i) + " " + operator + " " + result + ")";
         }
@@ -502,7 +526,11 @@ public final class CanonicalBacktranslator {
 
     private static String unarySymbol(EGraphNode node, String operator, Map<String, String> aliases) {
         EGraphNode child = firstChild(node);
-        return child == null ? "none" : "(" + operator + matrixFormula(child, aliases) + ")";
+        return child == null ? "none" : "(" + operator + protectApplication(matrixFormula(child, aliases)) + ")";
+    }
+
+    private static String protectApplication(String operand) {
+        return operand.stripTrailing().endsWith("]") ? "(" + operand + ")" : operand;
     }
 
     private static String postfixSymbol(EGraphNode node, String operator) {
@@ -524,10 +552,23 @@ public final class CanonicalBacktranslator {
     }
 
     private static String callFormula(EGraphNode node, Map<String, String> aliases) {
+        String name;
         if (node.getOpcode() == Opcode.CALL) {
-            CallMetadata.require(node);
+            var call = CallMetadata.require(node);
+            if (call.identity().startsWith("@endpoint/")) {
+                return endpointFormula(call, node, aliases);
+            }
+            name = alloyName(call.sourceName());
+            // The implicit sequence module can acquire a compiler path such
+            // as outer/seq/elems. Alloy cannot lex seq after a slash.
+            if (call.authority() == CallSymbol.ArityAuthority.TYPECHECKED_IMPORT
+                    && name.contains("/seq/")) {
+                name = name.substring(name.lastIndexOf('/') + 1);
+            }
+        } else {
+            name = alloyName(firstNonEmpty(node.getSourceName(), node.getAlphaName(),
+                    node.getOpcode().name().toLowerCase(Locale.ROOT)));
         }
-        String name = alloyName(firstNonEmpty(node.getSourceName(), node.getAlphaName(), node.getOpcode().name().toLowerCase(Locale.ROOT)));
         List<String> parts = childFormulaParts(node, aliases);
         if (parts.isEmpty()) {
             return name;
@@ -535,8 +576,55 @@ public final class CanonicalBacktranslator {
         return name + "[" + String.join(", ", parts) + "]";
     }
 
+    private static String endpointFormula(CallMetadata.Validated call, EGraphNode node,
+            Map<String, String> aliases) {
+        var match = ENDPOINT.matcher(call.identity());
+        if (call.arity() != 1 || !"call/formula".equals(call.kind())
+                || call.authority() != CallSymbol.ArityAuthority.DECLARATION
+                || !call.identity().equals(call.sourceName()) || !match.matches()) {
+            throw new IllegalStateException("Invalid normalized endpoint call: " + call.identity());
+        }
+        String carrier = match.group(1);
+        if (!carrier.contains("/")) carrier = "this/" + carrier;
+        String field = match.group(2);
+        String argument = "(" + matrixFormula(firstChild(node), aliases) + ")";
+        String witness = "_edge";
+        while (argument.contains(witness) || call.identity().contains(witness)) {
+            witness += "_";
+        }
+        // Keep one common witness for the entire argument. @ bypasses a
+        // shadowing local name when resolving the original field.
+        String tuple = match.group(3).equals("incoming")
+                ? witness + " -> " + argument : argument + " -> " + witness;
+        return "(some " + witness + ": " + carrier + " | (" + tuple + ") in ("
+                + carrier + " <: @" + field + "))";
+    }
+
     private static String arrowFormula(EGraphNode node, Map<String, String> aliases) {
-        return infix(node, "->", aliases);
+        if (node.getOpcode() == Opcode.ISSEQ_ARROW_LONE) {
+            // Alloy supplies the sequence index domain implicitly.
+            return "(seq " + matrixFormula(node.getChildren().get(1), aliases) + ")";
+        }
+        String operator = switch (node.getOpcode()) {
+            case ARROW -> "->";
+            case ANY_ARROW_SOME -> "-> some";
+            case ANY_ARROW_ONE -> "-> one";
+            case ANY_ARROW_LONE -> "-> lone";
+            case SOME_ARROW_ANY -> "some ->";
+            case SOME_ARROW_SOME -> "some -> some";
+            case SOME_ARROW_ONE -> "some -> one";
+            case SOME_ARROW_LONE -> "some -> lone";
+            case ONE_ARROW_ANY -> "one ->";
+            case ONE_ARROW_SOME -> "one -> some";
+            case ONE_ARROW_ONE -> "one -> one";
+            case ONE_ARROW_LONE -> "one -> lone";
+            case LONE_ARROW_ANY -> "lone ->";
+            case LONE_ARROW_SOME -> "lone -> some";
+            case LONE_ARROW_ONE -> "lone -> one";
+            case LONE_ARROW_LONE -> "lone -> lone";
+            default -> throw new IllegalArgumentException("Expected a product");
+        };
+        return infix(node, operator, aliases);
     }
 
     private static String quantifierNodeFormula(EGraphNode node, Map<String, String> inheritedAliases) {
@@ -550,7 +638,8 @@ public final class CanonicalBacktranslator {
                     declarations.add(declaration);
                 }
             } else {
-                String body = matrixFormula(child, aliases);
+                String body = node.getOpcode() == Opcode.SUM && child.getOpcode() == Opcode.AND
+                        ? guardedSummand(node, child, aliases) : matrixFormula(child, aliases);
                 if (!isTrue(body)) {
                     bodies.add(body);
                 }
@@ -565,6 +654,37 @@ public final class CanonicalBacktranslator {
         }
         return "(" + quantifierKeyword(node.getOpcode()) + " "
                 + String.join(", ", declarations) + " | " + body + ")";
+    }
+
+    // Local SUM retains the source domains. Remove only repeated membership tests
+    // already enforced by those same singleton declarations, preserving the integer term.
+    private static String guardedSummand(EGraphNode sum, EGraphNode body, Map<String, String> aliases) {
+        Map<String, String> domains = new HashMap<>();
+        for (EGraphNode declaration : sum.getChildren()) {
+            if (!isRelDecl(declaration.getOpcode())) continue;
+            List<EGraphNode> parts = declaration.getChildren();
+            if (parts.isEmpty() || parts.get(0).getOpcode() != Opcode.ONE
+                    || parts.get(0).getChildren().size() != 1) continue;
+            String domain = matrixFormula(firstChild(parts.get(0)), aliases);
+            for (int i = 1; i < parts.size(); i++) {
+                domains.put(variableName(parts.get(i), aliases), domain);
+            }
+        }
+        EGraphNode value = null;
+        for (EGraphNode part : body.getChildren()) {
+            var type = part.getExactAlloyType();
+            if (type != null && type.kind() == ExactAlloyType.Kind.INT && value == null) {
+                value = part;
+                continue;
+            }
+            List<EGraphNode> args = part.getChildren();
+            if (part.getOpcode() != Opcode.IN || args.size() != 2 || args.get(0).getOpcode() != Opcode.VARIABLE
+                    || !matrixFormula(args.get(1), aliases).equals(domains.get(variableName(args.get(0), aliases)))) {
+                throw new IllegalStateException("Unexpected conjunct in numeric sum");
+            }
+        }
+        if (value == null) throw new IllegalStateException("Missing integer summand");
+        return matrixFormula(value, aliases);
     }
 
     private static String relDeclFormula(EGraphNode relDecl, Map<String, String> aliases) {
@@ -639,7 +759,7 @@ public final class CanonicalBacktranslator {
                 continue;
             }
             String formula = matrixFormula(child, aliases);
-            if (!isTrue(formula)) {
+            if (node.getOpcode() != Opcode.AND || !isTrue(formula)) {
                 parts.add(formula);
             }
         }
@@ -760,8 +880,8 @@ public final class CanonicalBacktranslator {
         return "(" + String.join(" " + operator + " ", parts) + ")";
     }
 
-    private static String cardinalityPrefix(Cardinality cardinality) {
-        switch (cardinality) {
+    private static String cardinalityPrefix(QuantiVar binding) {
+        switch (binding.getCardinality()) {
             case SOME:
                 return "some ";
             case ONE:
@@ -771,6 +891,10 @@ public final class CanonicalBacktranslator {
             case EXACTLY:
                 return "one ";
             case SET:
+                // Bare unary declarations imply ONE. Higher arities already range over relations.
+                var type = binding.getExactAlloyType();
+                return relationArity(type) == 1 || type != null && type.kind() == ExactAlloyType.Kind.INT
+                        ? "set " : "";
             default:
                 return "";
         }
@@ -782,12 +906,27 @@ public final class CanonicalBacktranslator {
     }
 
     private static String carrierTypeName(QuantiVar qv) {
+        var exact = qv.getExactAlloyType();
+        if (qv.getCardinality() == Cardinality.SET && relationArity(exact) > 1
+                && exact.hasParserAuthenticatedAncestry() && !exact.alternatives().isEmpty()) {
+            // The primitive display name may be only the last column. Use all the
+            // columns both for grouping and printing. The original guard stays in the matrix.
+            List<String> products = new ArrayList<>();
+            for (List<String> columns : exact.alternatives()) {
+                products.add("(" + String.join(" -> ", columns) + ")");
+            }
+            return parenthesizedJoin(products, "+");
+        }
         String type = qv.getCarrierTypeName();
-        return type == null || type.isEmpty() ? typeName(qv) : type;
+        return alloyName(type == null || type.isEmpty() ? typeName(qv) : type);
     }
 
-    private static String alloyType(String type) {
-        return alloyName(type == null || type.isEmpty() ? "univ" : type);
+    private static int relationArity(ExactAlloyType type) {
+        if (type == null) return 0;
+        return switch (type.kind()) {
+            case RELATION, EMPTY_RELATION -> type.relationArity();
+            default -> 0;
+        };
     }
 
     private static String constantName(EGraphNode node) {

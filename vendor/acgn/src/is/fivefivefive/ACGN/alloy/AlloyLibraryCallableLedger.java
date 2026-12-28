@@ -17,6 +17,10 @@ public final class AlloyLibraryCallableLedger {
     private AlloyLibraryCallableLedger() {
     }
 
+    public static boolean contains(String module, String member, CallSymbol.Kind kind, int arity) {
+        return SIGNATURES.containsKey(key(module, member, kind, arity));
+    }
+
     public static Signature require(
             String module,
             String member,

@@ -45,6 +45,12 @@ public final class TemporalOccurrenceAccountingTest {
     private static List<EGraphNode> refs(NormalForm owner) {
         List<EGraphNode> refs=new ArrayList<>(); refs(owner.getCertificationMatrixEGraph(),refs); return refs;
     }
+    private static int negatedRefs(EGraphNode node) {
+        int count=node.getOpcode()==EGraphNode.Opcode.NOT && node.getChildren().size()==1
+                && node.getChildren().get(0).getOpcode()==EGraphNode.Opcode.REF ? 1 : 0;
+        for(var child:node.getChildren()) count+=negatedRefs(child);
+        return count;
+    }
     private static int uses(RepairView.Node node,String temporal) {
         int count=temporal.equals(node.observationTemporalOperator())?1:0;
         for(var child:node.children()) count+=uses(child,temporal); return count;
@@ -86,8 +92,12 @@ public final class TemporalOccurrenceAccountingTest {
         check(sourceRefs.size()==2 && sourceRefs.get(0).temporalReferenceAuthorityId()>0
                 && sourceRefs.get(0).temporalReferenceAuthorityId()==sourceRefs.get(1).temporalReferenceAuthorityId(),
                 "IFF repeats one actual owner-issued occurrence");
-        check(uses(shared.view.phases().get(1).matrix(),"ALWAYS")==2,"both matrix uses remain");
-        check(count(shared.view.temporalRoot().children().get(0),"ALWAYS")==2,"one nested ALWAYS occurrence below its parent");
+        check(negatedRefs(shared.forms.get(1).getCertificationMatrixEGraph())==1,
+                "one negative and one positive use of the same reference");
+        check(uses(shared.view.phases().get(1).matrix(),"EVENTUALLY")==2,"both matrix uses remain");
+        check(count(shared.view.temporalRoot().children().get(0),"ALWAYS")==1
+                && count(shared.view.temporalRoot().children().get(0),"EVENTUALLY")==1,
+                "one nested EVENTUALLY occurrence below its ALWAYS parent");
         var inherited=shared.view.phases().get(2).bindings().get(0);
         check(inherited.role()==RepairView.BindingRole.INHERITED && inherited.ownerPhase()==1
                 && inherited.declaration().sameCertifiedPayload(shared.view.phases().get(1).quantifiers().get(0)),
@@ -102,14 +112,18 @@ public final class TemporalOccurrenceAccountingTest {
         var binary=prepare(module,"binary");
         System.out.println("BINARY_SOURCE_OPS "+binary.forms.stream().map(f -> f.getTemporalOp().name()).toList()
                 +" RELEASES="+count(binary.view.temporalRoot(),"RELEASES")+" UNTIL="+count(binary.view.temporalRoot(),"UNTIL")
-                +" phases="+binary.view.phases().size()+" uses="+uses(binary.view.phases().get(1).matrix(),"UNTIL"));
-        check(binary.forms.get(2).getTemporalOp()==NormalForm.TemporalOp.UNTILL
-                && binary.forms.get(3).getTemporalOp()==NormalForm.TemporalOp.UNTILR
-                && count(binary.view.temporalRoot(),"UNTIL")==1,"one normalized binary source occurrence");
-        check(uses(binary.view.phases().get(1).matrix(),"UNTIL")>0,"binary reference retains source operator");
+                +" phases="+binary.view.phases().size()+" uses="+uses(binary.view.phases().get(1).matrix(),"RELEASES"));
+        check(binary.forms.get(2).getTemporalOp()==NormalForm.TemporalOp.RELEASESL
+                && binary.forms.get(3).getTemporalOp()==NormalForm.TemporalOp.RELEASESR
+                && count(binary.view.temporalRoot(),"RELEASES")==1,"one normalized binary source occurrence");
+        check(uses(binary.view.phases().get(1).matrix(),"RELEASES")==2
+                && negatedRefs(binary.forms.get(1).getCertificationMatrixEGraph())==1,
+                "both polarities retain the original binary operator");
         check(binary.view.phases().size()==4,"both binary branch phases retained");
         var separate=prepare(module,"separate");
-        check(count(separate.view.temporalRoot().children().get(0),"ALWAYS")==3,"separate source occurrences with equal bodies remain distinct");
+        check(count(separate.view.temporalRoot().children().get(0),"ALWAYS")==1
+                && count(separate.view.temporalRoot().children().get(0),"EVENTUALLY")==2,
+                "separate source occurrences with equal bodies remain distinct");
         var different=prepare(module,"differentOp");
         check(count(different.view.temporalRoot(),"ALWAYS")==2 && count(different.view.temporalRoot(),"EVENTUALLY")==1,
                 "different temporal operators remain distinct");
@@ -124,7 +138,9 @@ public final class TemporalOccurrenceAccountingTest {
                 && owners.view.temporalRoot().children().stream().allMatch(t -> t.children().size()==1),
                 "same local REF names in different parents remain separate");
         var scoped=prepare(module,"scoped");
-        check(count(scoped.view.temporalRoot().children().get(0),"ALWAYS")==3,"distinct scoped binders not merged");
+        check(count(scoped.view.temporalRoot().children().get(0),"ALWAYS")==1
+                && count(scoped.view.temporalRoot().children().get(0),"EVENTUALLY")==2,
+                "distinct scoped binders not merged");
         var options=new A4Options(); options.solver=kodkod.engine.satlab.SATFactory.get("sat4j");
         for(int scope:new int[]{1,2,4}) {
             var bounded=CompUtil.parseEverything_fromString(A4Reporter.NOP,"""

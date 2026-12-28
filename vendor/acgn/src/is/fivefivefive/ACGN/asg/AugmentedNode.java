@@ -235,6 +235,17 @@ public class AugmentedNode implements Serializable {
         return occurrence == null ? defaultExactType : occurrence;
     }
 
+    private transient MASGVisitor.BranchVisit branchVisit;
+
+    public final void retainBranchVisit(MASGVisitor.BranchVisit visit) {
+        if (branchVisit != null) throw new IllegalStateException("Duplicate branch evidence");
+        branchVisit = java.util.Objects.requireNonNull(visit);
+    }
+
+    public final boolean isBranchSafeCall(Multigraph graph, Symbol source) {
+        return branchVisit != null && branchVisit.matches(graph, this, source);
+    }
+
     private transient Map<Pair<Multigraph, Integer>, MASGVisitor.BindingVisit> bindingVisits;
 
     public void retainBindingVisit(MASGVisitor.BindingVisit binding) {

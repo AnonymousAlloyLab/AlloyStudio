@@ -200,30 +200,7 @@ public final class RepairProjection {
 
         List<QuantiVar> parameters = normalForm.getParams();
         for (int index = 0; index < parameters.size(); index++) {
-            QuantiVar variable = parameters.get(index);
-            Declaration declaration = sourceDeclaration(
-                    variable,
-                    "parameter:" + requireTypeName(
-                            variable.getCarrierTypeName(), "parameter carrier"),
-                    -1,
-                    Collections.emptyList());
-            addBinding(
-                    bindings,
-                    aliases,
-                    variable,
-                    new Binding(
-                            BindingRole.PARAMETER,
-                            index,
-                            -1,
-                            -1,
-                            declaration,
-                            variable.getBindingPath(),
-                            Collections.emptyList(),
-                            false));
-            registerAliasType(
-                    aliasTypes,
-                    variable,
-                    bindingType(variable));
+            addParameter(bindings, aliases, aliasTypes, parameters.get(index), index);
         }
 
         BinderBlockDescriptor descriptor = descriptors.get(phaseIndex);
@@ -259,6 +236,19 @@ public final class RepairProjection {
         List<QuantiVar> inherited = normalForm.getInheritedQuantiVars();
         for (int index = 0; index < inherited.size(); index++) {
             QuantiVar variable = inherited.get(index);
+            // A temporal snapshot also carries signature parameters. They
+            // retain their original ordinal and never acquire a binder orbit.
+            Integer ordinal = origins.parameters.get(variable);
+            if (phaseIndex > 0 && ordinal != null) {
+                if (ordinal < parameters.size()) {
+                    if (parameters.get(ordinal) != variable) {
+                        throw new IllegalStateException("Temporal parameter identity changed");
+                    }
+                } else {
+                    addParameter(bindings, aliases, aliasTypes, variable, ordinal);
+                }
+                continue;
+            }
             Origin origin = origins.find(variable);
             Declaration declaration = certifiedDeclaration(
                     variable, descriptors.get(origin.phase), origin.coordinate);
@@ -332,6 +322,22 @@ public final class RepairProjection {
                 containers,
                 chains);
         return new Phase(quantifiers, bindings, matrix);
+    }
+
+    private static void addParameter(
+            List<Binding> bindings,
+            Map<String, Integer> aliases,
+            Map<String, GraphType> aliasTypes,
+            QuantiVar variable,
+            int ordinal) {
+        Declaration declaration = sourceDeclaration(
+                variable,
+                "parameter:" + requireTypeName(variable.getCarrierTypeName(), "parameter carrier"),
+                -1, Collections.emptyList());
+        addBinding(bindings, aliases, variable,
+                new Binding(BindingRole.PARAMETER, ordinal, -1, -1, declaration,
+                        variable.getBindingPath(), Collections.emptyList(), false));
+        registerAliasType(aliasTypes, variable, bindingType(variable));
     }
 
     private static void addBinding(
@@ -1115,6 +1121,9 @@ public final class RepairProjection {
                         : node.getSemanticIdentity();
                 break;
             case CONSTANT:
+                identity = node.stringLiteralIdentity() == null
+                        ? normalizeAtom(node.getSourceName()) : node.getSourceName();
+                break;
             case REF:
             case SHADOW:
                 identity = normalizeAtom(node.getSourceName());
@@ -1801,6 +1810,9 @@ public final class RepairProjection {
         StringBuilder result = new StringBuilder("ALLOY/").append(node.getOpcode());
         switch (node.getOpcode()) {
             case CONSTANT:
+                String literal = node.stringLiteralIdentity();
+                result.append('/').append(literal == null ? normalizeAtom(node.getSourceName()) : literal);
+                break;
             case GLOBALBINDING:
                 result.append('/').append(normalizeAtom(node.getSourceName()));
                 break;
@@ -1861,6 +1873,7 @@ public final class RepairProjection {
     }
 
     private static final class OriginIndex {
+        private final IdentityHashMap<QuantiVar, Integer> parameters = new IdentityHashMap<>();
         private final IdentityHashMap<QuantiVar, Origin> identities = new IdentityHashMap<>();
         private final Map<Integer, Origin> ids = new HashMap<>();
         private final Map<String, Origin> deBruijn = new HashMap<>();
@@ -1870,6 +1883,14 @@ public final class RepairProjection {
                 List<BinderBlockDescriptor> descriptors,
                 List<? extends List<Integer>> sourceCoordinates) {
             for (int phase = 0; phase < normalForms.size(); phase++) {
+                if (phase == 0) {
+                    List<QuantiVar> signature = normalForms.get(0).getParams();
+                    for (int index = 0; index < signature.size(); index++) {
+                        if (parameters.put(signature.get(index), index) != null) {
+                            throw new IllegalStateException("Duplicated root parameter identity");
+                        }
+                    }
+                }
                 List<QuantiVar> variables = normalForms.get(phase).getMatrixQuantiVars();
                 List<Integer> coordinateMap = sourceCoordinates.get(phase);
                 requireDescriptorMatches(

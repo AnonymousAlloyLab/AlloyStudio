@@ -14,6 +14,10 @@ class AcgnPerformanceTests(unittest.TestCase):
     def test_v38_declaration_replay_and_parallel_translation(self):
         source = ROOT / 'vendor/acgn/src'
         controls = {
+            'is.fivefivefive.CanDis.AtomicReplayRegressionTest': 'AtomicReplayRegressionTest passed',
+            'is.fivefivefive.CanDis.NumericReplayRegressionTest': 'NumericReplayRegressionTest passed',
+            'is.fivefivefive.CanDis.BranchReplayRegressionTest': 'BranchReplayRegressionTest passed',
+            'is.fivefivefive.CanDis.TemporalReplayRegressionTest': 'TemporalReplayRegressionTest passed',
             'is.fivefivefive.CanDis.CallOperandReplayTest': 'CallOperandReplayTest passed',
             'is.fivefivefive.CanDis.RelationalAlgebraTest': 'RelationalAlgebraTest passed',
             'is.fivefivefive.CanDis.CallAuthorityTransitionsRegressionTest':

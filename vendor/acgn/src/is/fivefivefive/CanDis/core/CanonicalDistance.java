@@ -4816,6 +4816,12 @@ public final class CanonicalDistance {
             return "<empty>";
         }
         is.fivefivefive.CanDis.WorkBudget.charge(1);
+        // Local counting binders share opcodes with unary cardinality tests.
+        // Their diagnostic form must include every declaration and the body.
+        if ((node.getOpcode() == EGraphNode.Opcode.ONE || node.getOpcode() == EGraphNode.Opcode.LONE)
+                && node.getChildren().size() > 1) {
+            return operatorFormula(node);
+        }
         switch (node.getOpcode()) {
             case VARIABLE:
                 return nodeVariableDisplay(node);

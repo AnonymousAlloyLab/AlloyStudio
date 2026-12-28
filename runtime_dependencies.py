@@ -38,6 +38,11 @@ VENDOR_ENTRY_POINTS = (
     'kodkod/engine/fol2sat/NestedSet.java',
 )
 REQUIRED_CLASSES = (
+    'parser/ast/nodes/ResolvedNumericCasts.class',
+    'is/fivefivefive/ACGN/visitor/BranchCallSafety.class',
+    'is/fivefivefive/ACGN/visitor/CallableSignatures.class',
+    'is/fivefivefive/ACGN/visitor/CompiledImports.class',
+    'is/fivefivefive/CanDis/core/BranchExpansion.class',
     'parser/ast/nodes/ModelUnit.class', 'parser/util/AlloyUtil.class',
     'parser/ast/nodes/ResolvedCallOrigins.class', 'parser/ast/nodes/ResolvedBindingOrigins.class',
     'kodkod/engine/fol2sat/NestedSet.class',
@@ -91,7 +96,7 @@ REQUIRED_CLASSES = (
     'is/fivefivefive/CanDis/core/OrderedTreeEditDistance$Adapter.class',
     'is/fivefivefive/CanDis/core/OrderedTreeEditDistance$IndexedTree.class',
 )
-ENGINE_CHECKS = 542
+ENGINE_CHECKS = 547
 
 
 def runtime_classpath(root):

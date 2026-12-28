@@ -342,10 +342,26 @@ class SourceLocationTests(unittest.TestCase):
         span = location["ranges"][0]
         self.assertEqual(utf16_slice(result["canonicalForm"][span["formIndex"]], span["start"], span["end"]), "NO")
 
+    def test_escaped_string_arguments_keep_distinct_source_and_canonical_locations(self):
+        # Aa and BB have equal Java string hashes. Both literals occur in one call.
+        literal = r'"(NO   A) \n \\ \" Aa"'
+        other = literal.replace("Aa", "BB")
+        result, source = self.compare(
+            f"pair[{literal},{other}]", f"pair[{other},{other}]",
+            environment=ENVIRONMENT + "pred pair[a,b: String] { a in b }\n")
+        self.assertEqual(result["distance"], 1)
+        operation, = result["operations"]
+        self.assertEqual(operation["sourceTerm"], literal)
+        self.assertEqual(operation["sourceLocation"]["precision"], "node")
+        self.assertEqual(self.snippets(operation, source), [literal])
+        self.assertEqual(operation["canonicalLocation"]["precision"], "node")
+        span, = operation["canonicalLocation"]["ranges"]
+        form = result["canonicalForm"][span["formIndex"]]
+        self.assertEqual(utf16_slice(form, span["start"], span["end"]), literal)
+        self.assertIn(other, form)
+
     def test_canonical_literal_tokens_preserve_whitespace_escapes_and_parentheses(self):
-        # String constants are currently unsupported by the metric importer.
-        # Exercise the presentation locator directly so that its syntax handling
-        # does not inherit that unrelated limitation or a mocked parser result.
+        # Exercise the presentation-only fallback when no learner graph is available.
         harness = """package live;
 import org.json.JSONArray;
 import org.json.JSONObject;

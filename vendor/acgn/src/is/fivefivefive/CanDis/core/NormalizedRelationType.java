@@ -7,7 +7,7 @@ import java.util.Map;
 import is.fivefivefive.ACGN.alloy.ExactAlloyType;
 import is.fivefivefive.CanDis.core.EGraphNode.Opcode;
 
-/** Recheck an enclosing relation when normalization narrows a child's column family.
+/** Recheck an enclosing relation when normalization changes a child's column family.
  * Both the original typing and the new typing must be derivable in the same parser module. */
 final class NormalizedRelationType {
     private NormalizedRelationType() {}
@@ -39,11 +39,19 @@ final class NormalizedRelationType {
     static void refresh(EGraphNode parent, List<ExactAlloyType> before) {
         if (before == null || before.isEmpty() || before.size() != parent.getChildren().size()) return;
         boolean changed = false;
+        boolean productCover = false;
         for (int i = 0; i < before.size(); i++) {
             ExactAlloyType earlier = before.get(i), now = parent.getChildren().get(i).getExactAlloyType();
             if (now == null || earlier == null) return;
             if (now == earlier || now.sameOccurrenceEvidenceAs(earlier)) continue;
-            if (!now.isParserCertifiedSetSubfamilyOf(earlier)) return;
+            if (!now.isParserCertifiedSetSubfamilyOf(earlier)) {
+                if (parent.getOpcode() != Opcode.ARROW) return;
+                EGraphNode factor = parent.getChildren().get(i);
+                if (factor.getOpcode() != Opcode.ARROW
+                        && !EGraphNode.isParserAuthenticatedPrimitiveCarrier(factor, now)) return;
+                if (!earlier.isParserCertifiedAbstractCoverOf(now)) return;
+                productCover = true;
+            }
             changed = true;
         }
         if (!changed) return;
@@ -53,11 +61,12 @@ final class NormalizedRelationType {
             ExactAlloyType original = derive(parent.getOpcode(), before);
             if (original == null || (!original.sameOccurrenceEvidenceAs(recorded)
                     && !original.parserCanonicalRelationFamily().sameOccurrenceEvidenceAs(recorded))) return;
-            ExactAlloyType narrowed = derive(parent.getOpcode(), after);
-            if (narrowed == null) return;
-            narrowed = narrowed.parserCanonicalRelationFamily();
-            if (!narrowed.sameOccurrenceEvidenceAs(recorded)
-                    && narrowed.isParserCertifiedSetSubfamilyOf(recorded)) parent.setExactAlloyType(narrowed);
+            ExactAlloyType current = derive(parent.getOpcode(), after);
+            if (current == null) return;
+            current = current.parserCanonicalRelationFamily();
+            if (!current.sameOccurrenceEvidenceAs(recorded)
+                    && (productCover || current.isParserCertifiedSetSubfamilyOf(recorded)))
+                parent.setExactAlloyType(current);
         } catch (IllegalArgumentException | IllegalStateException unsupported) {
             // An unsupported or unauthenticated source type grants no retyping.
         }

@@ -1088,8 +1088,56 @@ public final class EGraphNode {
         requireLiveNode();
         return metatype;
     }
+    private static final String STRING_PREFIX = "alloy/literal/string/";
+
+    // The operator alphabet forbids whitespace. Use four visible digits per UTF-16 unit.
+    private static String stringKey(String text) {
+        is.fivefivefive.CanDis.WorkBudget.charge(1L + 4L * text.length());
+        var result = new StringBuilder(STRING_PREFIX);
+        var hex = java.util.HexFormat.of();
+        for (int i = 0; i < text.length(); i++) result.append(hex.toHexDigits(text.charAt(i)));
+        return result.toString();
+    }
+
+    private boolean unaryStringType() {
+        return exactAlloyType != null && exactAlloyType.kind() == ExactAlloyType.Kind.RELATION
+                && exactAlloyType.alternatives().equals(List.of(List.of("String")));
+    }
+
+    private boolean stringLeaf() {
+        return opcode == Opcode.CONSTANT && childClasses.isEmpty() && metatype == Metatype.ATOMIC
+                && "String".equals(sourceType) && sourceName != null && sourceName.startsWith("\"")
+                && unaryStringType() && exactAlloyType.hasParserAuthenticatedAncestry();
+    }
+
+    public void attachStringLiteral(ConstSymbol literal) {
+        arena.mutate(this, () -> {
+            if (!stringLeaf() || literal == null || literal.getClass() != ConstSymbol.class
+                    || !literal.authorizesString(exactAlloyType) || !literal.getName().equals(sourceName)
+                    || semanticIdentity != null) {
+                throw new IllegalArgumentException("Expected an original unary Alloy String literal");
+            }
+            semanticIdentity = stringKey(sourceName);
+        });
+    }
+
+    /** Reject quote-shaped substitutes and altered copies before printing or scoring. */
+    public String stringLiteralIdentity() {
+        requireLiveNode();
+        if (semanticIdentity != null && semanticIdentity.startsWith(STRING_PREFIX)) {
+            if (!stringLeaf() || !semanticIdentity.equals(stringKey(sourceName)))
+                throw new IllegalStateException("Altered string literal evidence");
+            return semanticIdentity;
+        }
+        if (opcode == Opcode.CONSTANT && (unaryStringType() || "String".equals(sourceType)
+                || sourceName != null && sourceName.contains("\"")))
+            throw new IllegalStateException("Missing string literal evidence");
+        return null;
+    }
+
     public String getSourceName() {
         requireLiveNode();
+        if (opcode == Opcode.CONSTANT) stringLiteralIdentity();
         return sourceName;
     }
     private record ParserFieldOrigin(FieldRelation field, long lineage, ExactAlloyType type) { }
@@ -1111,27 +1159,40 @@ public final class EGraphNode {
                 ? origin.field : null;
     }
 
-    private record EndpointCallOccurrence(CallSymbol source) { }
+    private record PredicateCallOccurrence(CallSymbol source, boolean branchSafe) { }
 
     /** Each call occurrence retains its own anchor, also when the predicate has an authenticated body. */
     public void attachEndpointCall(is.fivefivefive.CanDis.ir.IRAgent.EndpointOccurrence occurrence) {
         var source = occurrence.source();
-        if (occurrence.node() != this || source.endpointPredicate() == null) return;
+        if (occurrence.node() != this || (source.endpointPredicate() == null && !occurrence.branchSafe())) return;
         arena.mutate(this, () -> {
             if (opcode == Opcode.CALL && source.getCallee().equals(semanticIdentity)
                     && source.getSourceName().equals(sourceName) && source.getOccurrenceId() == callOccurrenceId
-                    && hasBooleanFormulaType(this)) callSourceAnchor = new EndpointCallOccurrence(source);
+                    && hasBooleanFormulaType(this))
+                callSourceAnchor = new PredicateCallOccurrence(source, occurrence.branchSafe());
         });
     }
 
-    RelationEndpointPredicate endpointPredicate() {
-        if (!(callSourceAnchor instanceof EndpointCallOccurrence occurrence) || opcode != Opcode.CALL)
+    private PredicateCallOccurrence authenticatedPredicate() {
+        if (!(callSourceAnchor instanceof PredicateCallOccurrence occurrence) || opcode != Opcode.CALL)
             return null;
         var source = occurrence.source();
         return source.getCallee().equals(semanticIdentity) && source.getSourceName().equals(sourceName)
                 && source.getOccurrenceId() == callOccurrenceId && "call/formula".equals(sourceType)
                 && hasBooleanFormulaType(this)
-                ? source.endpointPredicate() : null;
+                ? occurrence : null;
+    }
+
+    RelationEndpointPredicate endpointPredicate() {
+        var occurrence = authenticatedPredicate();
+        return occurrence == null ? null : occurrence.source().endpointPredicate();
+    }
+
+    boolean isBranchSafeCall() {
+        var occurrence = authenticatedPredicate();
+        return occurrence != null && occurrence.branchSafe() && occurrence.source().isDeclarationBound()
+                && declaredArity == 0 && getChildren().isEmpty()
+                && occurrence.source().getArityAuthority().name().equals(callArityAuthority);
     }
 
     public void setSourceName(String sourceName) {
@@ -1168,6 +1229,10 @@ public final class EGraphNode {
     }
     public void setExactAlloyType(ExactAlloyType exactAlloyType) {
         arena.mutate(this, () -> {
+            if (semanticIdentity != null && semanticIdentity.startsWith(STRING_PREFIX)
+                    && (this.exactAlloyType == null || !this.exactAlloyType.sameOccurrenceEvidenceAs(exactAlloyType))) {
+                throw new IllegalArgumentException("Cannot rebind a literal to another type or parser");
+            }
             derivedBooleanRewriteOpcode = null;
             dualSourceMembership = false;
             temporalReferenceAuthorityId = -1L;
@@ -1275,6 +1340,7 @@ public final class EGraphNode {
     }
     public String getSemanticIdentity() {
         requireLiveNode();
+        if (opcode == Opcode.CONSTANT) stringLiteralIdentity();
         return semanticIdentity;
     }
 
@@ -1321,7 +1387,8 @@ public final class EGraphNode {
         arena.mutate(this, () -> {
             if (SigSymbol.BUILTIN_NONE_IDENTITY.equals(semanticIdentity)
                     || SigSymbol.BUILTIN_UNIV_IDENTITY.equals(semanticIdentity)
-                    || ConstSymbol.BUILTIN_IDEN_IDENTITY.equals(semanticIdentity)) {
+                    || ConstSymbol.BUILTIN_IDEN_IDENTITY.equals(semanticIdentity)
+                    || semanticIdentity != null && semanticIdentity.startsWith(STRING_PREFIX)) {
                 throw new IllegalArgumentException(
                         "Reserved Alloy constant identities require factory or derivation authority");
             }
@@ -2157,7 +2224,7 @@ public final class EGraphNode {
             }
         }
 
-        if (opcode == Opcode.IMPLIES && childClasses.size() == 2) {
+        if (opcode == Opcode.IMPLIES && childClasses.size() == 2 && !BranchExpansion.retain(this)) {
             EGraphNode left = childClasses.get(0).getEClass().getRepresentative();
             EGraphNode right = childClasses.get(1).getEClass().getRepresentative();
             if (!isBooleanConstant(left, false) && !isBooleanConstant(left, true)
@@ -7979,7 +8046,7 @@ public final class EGraphNode {
             }
             EGraphNode b = inner.getChildren().get(0);
             EGraphNode c = inner.getChildren().get(1);
-            if (a.exactAlloyType == null || b.exactAlloyType == null
+            if (a.exactAlloyType == null || !isExactRelation(b.exactAlloyType)
                     || c.exactAlloyType == null || b.exactAlloyType.relationArity() < 2) {
                 return outer;
             }

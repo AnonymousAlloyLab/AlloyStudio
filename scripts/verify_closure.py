@@ -209,7 +209,7 @@ def failure_location(identifier, error, sources):
     return detail
 
 
-def python_tests(report_path):
+def python_tests(report_path, progress_path=None):
     sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
     outcomes = {}
     sources = discover_test_sources(ROOT)
@@ -243,6 +243,11 @@ def python_tests(report_path):
         def startTest(self, test):
             outcomes[test.id()] = "UNRESOLVED"
             super().startTest(test)
+            if progress_path is not None and test.id() in sources:
+                # A fixture can run between tests, so this is the last start
+                # observed, not a claim that this test is still running.
+                progress_path.write_text(json.dumps(
+                    {"lastStarted": test.id(), "started": self.testsRun}), encoding="utf-8")
 
         def addSuccess(self, test):
             if outcomes[test.id()] == "UNRESOLVED": outcomes[test.id()] = "PASS"
@@ -712,13 +717,14 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--network-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--unittest-report", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--unittest-progress", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.self_test:
         result = negative_controls()
         print(json.dumps(result, sort_keys=True))
         return 0 if result["passed"] else 1
     if args.network_check: return check_network()
-    if args.unittest_report: return python_tests(args.unittest_report)
+    if args.unittest_report: return python_tests(args.unittest_report, args.unittest_progress)
     return execute()
 
 

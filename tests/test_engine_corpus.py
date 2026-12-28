@@ -3,6 +3,7 @@
 Only exercise IDs and generic assertions are printed; private model bodies are
 never included in test names, assertion output, or subprocess error output.
 """
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -40,14 +41,34 @@ def invoke(student_source, oracle_source, predicate='target'):
         raise AssertionError('Engine response was not exactly one JSON object') from None
 
 
-def case(pool, record, self_match):
+@contextmanager
+def corpus_feedback():
+    """One serial feedback lane per cohort, with independent per-request limits."""
+    pool = EnginePool(ROOT, 'java', feedback_workers=1, budget=ProcessBudget())
+
+    def evaluate(request):
+        try:
+            # The worker reserves one third for transport, leaving at most the
+            # cold CLI's eight seconds of cooperative work per comparison.
+            return pool.evaluate('feedback', request, 12)
+        except (EngineUnavailable, OSError):
+            raise AssertionError('Corpus feedback worker failed') from None
+
+    try:
+        yield evaluate
+    finally:
+        if pool.close()['processBudget']['reserved'] != 0:
+            raise AssertionError('Corpus worker failed to release its process reservation')
+
+
+def case(evaluate, record, self_match):
     reference = model(record, record['oracleBody'])
     learner = reference if self_match else model(record, record['starter'])
     try:
-        result = pool.evaluate('feedback', {'studentSource': learner, 'oracleSource': reference,
-                                            'predicate': record['predicate']}, 12)
+        result = evaluate({'studentSource': learner, 'oracleSource': reference,
+                           'predicate': record['predicate']})
         return record['id'], self_match, result, None
-    except (EngineUnavailable, OSError) as error:
+    except AssertionError as error:
         return record['id'], self_match, None, type(error).__name__
 
 
@@ -59,13 +80,9 @@ class EngineCorpusTests(unittest.TestCase):
         cls.records = json.loads((ROOT / 'exercises/catalogue.json').read_text())['exercises']
         # Exercise the production framed worker, including isolation between
         # successive drafts. Focused tests below still launch the cold CLI.
-        pool = EnginePool(ROOT, 'java', feedback_workers=1, budget=ProcessBudget())
-        try:
-            cls.results = [case(pool, record, self_match)
+        with corpus_feedback() as evaluate:
+            cls.results = [case(evaluate, record, self_match)
                            for record in cls.records for self_match in (False, True)]
-        finally:
-            if pool.close()['processBudget']['reserved'] != 0:
-                raise AssertionError('Corpus worker failed to release its process reservation')
 
     def assert_valid_feedback(self, result):
         self.assertEqual(result.get('status'), 'ok', 'Engine did not normalize and compare this fixture')

@@ -206,9 +206,12 @@ class DashboardTests(unittest.TestCase):
              patch.object(unittest.defaultTestLoader, 'discover', return_value=suite), \
              patch.object(verify_closure.sys, 'path', list(verify_closure.sys.path)), \
              redirect_stderr(StringIO()):
-            self.assertEqual(verify_closure.python_tests(report), 1)
+            progress = self.root / 'progress.json'
+            self.assertEqual(verify_closure.python_tests(report, progress), 1)
         raw = json.loads(report.read_text())
         prefix = 'test_registered.Registered.'
+        self.assertEqual(json.loads(progress.read_text()), {
+            'lastStarted': prefix + 'test_timeout', 'started': 4})
         self.assertEqual(raw['failureDetails'], {
             prefix + 'test_assertion': {'line': 3, 'kind': 'assertion'},
             prefix + 'test_timeout': {'line': 5, 'kind': 'timeout'},
@@ -352,6 +355,61 @@ class DashboardTests(unittest.TestCase):
                 self.assertNotIn('PRIVATE_SENTINEL', json.dumps(summary))
                 self.assertNotIn('987654321', json.dumps(summary))
 
+    def test_python_progress_only_reports_bounded_source_registered_starts(self):
+        identifier = self.register_python_fixture() + 'test_success'
+        registered = frozenset(verify_closure.discover_test_sources(self.root))
+        safe = {'lastStarted': identifier, 'started': 2}
+        path = self.write('progress.json', {**safe, 'output': 'PRIVATE_SENTINEL'})
+        self.assertEqual(ci_check.python_progress(path, registered), safe)
+        for raw in (None, [], {'started': 2}, dict(safe, lastStarted=identifier + ' (PRIVATE_SENTINEL)'),
+                    dict(safe, lastStarted=[]), dict(safe, started=True), dict(safe, started=4)):
+            self.write('progress.json', raw)
+            self.assertEqual(ci_check.python_progress(path, registered), {})
+        path.write_text('{')
+        self.assertEqual(ci_check.python_progress(path, registered), {})
+
+    def test_python_timeout_stops_child_group_and_emits_only_safe_progress(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import time
+        identifier = self.register_python_fixture() + 'test_success'
+        # An inherited advisory lock remains held until the last process exits.
+        child = self.root / 'blocked.py'
+        child.write_text('''import json, os, subprocess, sys, time
+from pathlib import Path
+if os.name == 'posix':
+    import fcntl
+    lock = open('held', 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(15)'], pass_fds=(lock.fileno(),))
+print('PRIVATE_SENTINEL', flush=True)
+print('PRIVATE_SENTINEL', file=sys.stderr, flush=True)
+Path(sys.argv[-1]).write_text(json.dumps({'lastStarted': sys.argv[1], 'started': 1, 'extra': 'PRIVATE_SENTINEL'}))
+time.sleep(15)
+''')
+        scratch = self.root / 'temp'
+        scratch.mkdir()
+        stream = StringIO()
+        with redirect_stderr(stream), self.assertRaises(subprocess.TimeoutExpired):
+            ci_check.run_python([sys.executable, str(child), identifier], cwd=self.root,
+                                env=dict(os.environ, TMPDIR=str(scratch)),
+                                registered={identifier}, timeout=2)
+        self.assertEqual(json.loads(stream.getvalue()), {
+            'pythonProgress': {'lastStarted': identifier, 'started': 1}})
+        self.assertEqual(list(scratch.iterdir()), [])
+        if os.name == 'posix':
+            import fcntl
+            deadline = time.monotonic() + 2
+            with (self.root / 'held').open() as lock:
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            self.fail('A descendant survived the suite timeout')
+                        time.sleep(0.02)
+
     def test_python_exit_and_report_must_both_pass_and_runtime_values_never_escape(self):
         from contextlib import redirect_stdout
         from io import StringIO
@@ -368,7 +426,7 @@ class DashboardTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, exitcode, 'PRIVATE_SENTINEL', 'PRIVATE_SENTINEL')
                 stream = StringIO()
                 with patch.object(ci_check, 'revision', return_value={'sha': SHA, 'dirty': False}), \
-                     patch.object(ci_check.subprocess, 'run', side_effect=run), redirect_stdout(stream):
+                     patch.object(ci_check, 'run_python', side_effect=run), redirect_stdout(stream):
                     self.assertEqual(ci_check.execute('python', self.root), 0 if status == 'PASS' else 1)
                 report = json.loads((self.root / 'build/ci/python.json').read_text())
                 self.assertEqual(report['status'], status)
@@ -393,7 +451,7 @@ class DashboardTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 1, 'PRIVATE_SENTINEL', 'PRIVATE_SENTINEL')
                 stream = StringIO()
                 with patch.object(ci_check, 'revision', return_value={'sha': SHA, 'dirty': False}), \
-                     patch.object(ci_check.subprocess, 'run', side_effect=run), redirect_stdout(stream):
+                     patch.object(ci_check, 'run_python', side_effect=run), redirect_stdout(stream):
                     self.assertEqual(ci_check.execute('python', self.root), 1)
                 report = json.loads((self.root / 'build/ci/python.json').read_text())
                 self.assertEqual(report['status'], 'UNAVAILABLE')

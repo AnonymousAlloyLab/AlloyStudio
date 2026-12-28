@@ -1,11 +1,15 @@
 """Real-JVM raw AST metric, atomic replay, source occurrence, and privacy tests."""
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .test_engine_corpus import corpus_feedback
+else:
+    from test_engine_corpus import corpus_feedback
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSPATH = os.pathsep.join((str(ROOT / 'build/engine/classes'), str(ROOT / 'vendor/acgn/lib/*')))
@@ -362,18 +366,21 @@ class AstCorpusTests(unittest.TestCase):
     def setUpClass(cls):
         from server import model
         records = json.loads((ROOT / 'exercises/catalogue.json').read_text())['exercises']
-        def evaluate(task):
-            record, identity = task
+
+        def case(evaluate, record, identity):
             payload = {'metric': 'ast', 'studentSource': model(record, record['oracleBody'] if identity else record['starter']),
                        'oracleSource': model(record, record['oracleBody']), 'predicate': record['predicate']}
             try:
-                return record['id'], identity, invoke(payload), None
+                return record['id'], identity, evaluate(payload), None
             except AssertionError:
                 return record['id'], identity, None, 'JVM failure'
-        with ThreadPoolExecutor(max_workers=4) as workers:
-            cls.results = list(workers.map(evaluate, [(record, identity) for record in records for identity in (False, True)]))
+
+        with corpus_feedback() as evaluate:
+            cls.results = [case(evaluate, record, identity)
+                           for record in records for identity in (False, True)]
 
     def test_all_shipped_asts_compare_and_replay(self):
+        self.assertEqual(len(self.results), 362)
         for exercise_id, identity, result, error in self.results:
             with self.subTest(exercise=exercise_id, identity=identity):
                 self.assertIsNone(error)

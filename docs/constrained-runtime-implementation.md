@@ -131,13 +131,15 @@ at about 8.2 seconds, while serial requests before and after complete in about
 3.1 seconds with identical response hashes. The historical CI response codes
 were not retained; this witness does not claim to reconstruct them.
 
-The correctness cohort now performs its cold JVM requests serially. All 181
-exercises, complete candidate pools, assertions and original time limits remain;
-concurrent load and recovery still have separate tests. The revised ten-test
+At that revision, the correctness cohort performed its cold JVM requests serially. All 181
+exercises, complete candidate pools, assertions and original time limits remained in place.
+Concurrent load and recovery still have separate tests. The revised ten-test
 nearest-correct module passed in 148.869 seconds on Python 3.11.16 with two-CPU
 affinity. This test scheduling repair changes neither production nor frozen
 proof inputs. CI now reports source-registered failing test identifiers and
 counts on failure, while continuing to suppress private model/error content.
+[Current CI](ci-cd.md#linux-regression-timing) reuses one serial worker per
+catalogue fixture and checks a cold request against the same 338-candidate pool.
 
 A subsequent tagged Windows repeat exposed a separate shutdown boundary:
 `deadline - now` evaluated to `65.00000000000006` for a configured 65-second

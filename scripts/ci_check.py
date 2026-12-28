@@ -5,13 +5,16 @@ import argparse
 import json
 import os
 import shutil
+import signal
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.ci_dashboard import CHECKS, count, revision
+from scripts.ci_dashboard import CHECKS, count, read_json, revision
 from scripts.package_iis import build_package
 from scripts.verify_closure import OS_ERROR_CODES, discover_test_sources
 
@@ -82,6 +85,53 @@ def build_command(environment, *, platform_name=None):
     raise OSError('The selected Git installation does not include Git Bash.')
 
 
+def python_progress(path, registered):
+    """Only export a source-registered test ID and a bounded counter."""
+    if not path.is_file():
+        return {}
+    raw = read_json(path)
+    if type(raw) is dict:
+        identifier, started = raw.get('lastStarted'), raw.get('started')
+        if (type(identifier) is str and identifier in registered
+                and type(started) is int and 1 <= started <= len(registered)):
+            return {'lastStarted': identifier, 'started': started}
+    return {}
+
+
+def run_python(command, *, cwd, env, registered, timeout):
+    # The final private report is authoritative. Do not buffer unbounded
+    # unittest output or wait for inherited stdout/stderr pipes on timeout.
+    with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as directory:
+        progress = Path(directory) / 'progress.json'
+        process = subprocess.Popen([*command, '--unittest-progress', str(progress)],
+                                   cwd=cwd, env=env, start_new_session=(os.name == 'posix'),
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                remaining = max(0, deadline - time.monotonic())
+                try:
+                    code = process.wait(timeout=min(60, remaining))
+                    return subprocess.CompletedProcess(command, code)
+                except subprocess.TimeoutExpired:
+                    print(json.dumps({'pythonProgress': python_progress(progress, registered)}),
+                          file=sys.stderr, flush=True)
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, timeout) from None
+        finally:
+            if process.poll() is None:
+                # The suite starts Java, Node and Python children. Terminate
+                # the whole isolated Linux group if the suite stops responding.
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=5)
+
+
 def execute(name, root=ROOT):
     root = Path(root)
     output = root / 'build/ci'
@@ -120,11 +170,12 @@ def execute(name, root=ROOT):
             # builds use timestamped names; assemble this private test input
             # explicitly from the classes prepared by the preceding build.
             build_package(root, root / 'build/iis/alloy-studio-iis.zip')
-        # Python runs the entire regression inventory, including real JVMs.
-        # Leave the rest of the Linux job time for proof and browser checks.
-        timeout = 45 * 60 if name == 'python' else 30 * 60
-        result = subprocess.run(commands[name], cwd=root, env=environment, capture_output=True,
-                                text=True, encoding='utf-8', errors='replace', timeout=timeout, check=False)
+        if name == 'python':
+            result = run_python(commands[name], cwd=root, env=environment,
+                                registered=registered, timeout=45 * 60)
+        else:
+            result = subprocess.run(commands[name], cwd=root, env=environment, capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace', timeout=30 * 60, check=False)
         if name == 'python':
             if private_report.is_symlink() or not private_report.is_file():
                 raise ValueError('Python outcome report must be a regular file.')

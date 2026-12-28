@@ -53,6 +53,8 @@ jobs:
       - name: Engine self-test
         run: python scripts/ci_check.py runtime
       - name: Python regressions
+        # Backstop the 45-minute suite deadline before the 60-minute job limit.
+        timeout-minutes: 48
         run: python scripts/ci_check.py python
       - name: Check positional repair-language model offline
         # Isolated model checks, not a production refinement/closure claim.

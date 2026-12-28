@@ -20,6 +20,14 @@ Linux CI requires all five dashboard results to be current for the workflow comm
 
 Workflows disable live OpenAI calls, pin actions by commit, and use read-only repository permissions. CI publishes dashboard summaries with check names, counts, revision, and validated failure locations. The native IIS artifact contains its sanitized deployment summary. The artifact upload lists exclude private packages, credentials, and raw test output.
 
+## Linux regression timing
+
+The Canonical nearest-reference and Raw AST catalogue fixtures each use a single serial feedback worker. They still check 181 exercises and 362 responses per fixture. The worker allows 12 seconds per request, reserving one third for transport and at most eight seconds for engine work. Focused CLI tests still start fresh JVMs. One compares the cold and persistent metric results and edit traces for the 338-candidate `socialMedia-inv4` pool.
+
+While the Python suite runs, `scripts/ci_check.py` reports the number of tests started and the last source-registered test name to stderr each minute. A class fixture may be running between tests. The last name alone cannot identify the cause of a stall. Private test output stays out of the log.
+
+The wrapper stops the Linux test process group at 45 minutes and reports `CI_CHECK_TIMEOUT`. GitHub Actions also limits that step to 48 minutes within the 60-minute job, leaving time to publish the dashboard on failure. A timeout fails CI.
+
 ## Reproduce the dashboard locally
 
 Install Python 3.10+, a JDK 17+, Node, and the browser dependencies. Run these commands from the repository root.

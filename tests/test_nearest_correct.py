@@ -4,10 +4,10 @@ The synthetic pool labels test selection mechanics. Corpus provenance determines
 which predicates are admitted as known correct; these tests do not infer it from
 canonical distance or claim unrestricted Alloy semantic equivalence.
 
-The catalogue checks use cold JVMs with the portal's bounded work allowance.
-A capacity refusal must be explicit and contain no partial minimum. The separate
-full-corpus experiment uses its recorded60-second allowance. Concurrent load and timeout recovery
-have separate worker/scheduler regressions and constrained-runtime benchmarks.
+Catalogue requests share a serial worker with the portal's bounded work allowance.
+A capacity refusal must be explicit and contain no partial minimum. Focused tests
+also exercise the cold CLI, including a 338-candidate comparison. The separate
+full-corpus experiment uses its recorded 60-second allowance.
 """
 import copy
 import json
@@ -16,7 +16,10 @@ import subprocess
 import unittest
 
 from server import model
-from test_engine_corpus import COMMAND, invoke
+if __package__:
+    from .test_engine_corpus import COMMAND, corpus_feedback, invoke
+else:
+    from test_engine_corpus import COMMAND, corpus_feedback, invoke
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,18 +146,24 @@ class NearestCorrectTests(unittest.TestCase):
         self.assertNotIn('179', json.dumps(numbers))
 
 
-def corpus_case(record, pool):
+def starter_request(record, pool):
     bodies = [candidate['body'] for candidate in pool['candidates']]
-    request = {'studentSource': model(record, record['starter']), 'predicate': record['predicate'],
-               'referenceBodies': bodies,
-               'referencePrefix': record['environmentBefore'] + record['predicateHeader'] + '{\n',
-               'referenceSuffix': '\n}' + record['environmentAfter']}
+    return {'studentSource': model(record, record['starter']), 'predicate': record['predicate'],
+            'referenceBodies': bodies,
+            'referencePrefix': record['environmentBefore'] + record['predicateHeader'] + '{\n',
+            'referenceSuffix': '\n}' + record['environmentAfter']}
+
+
+def corpus_case(evaluate, record, pool):
+    request = starter_request(record, pool)
+    size = len(request['referenceBodies'])
     try:
-        nearest = run_request(request)
-        oracle = invoke(model(record, record['starter']), model(record, record['oracleBody']), record['predicate'])
-        return record['id'], len(bodies), nearest, oracle, None
-    except (AssertionError, OSError) as error:
-        return record['id'], len(bodies), None, None, type(error).__name__
+        nearest = evaluate(request)
+        oracle = evaluate({'studentSource': request['studentSource'], 'predicate': request['predicate'],
+                           'oracleSource': model(record, record['oracleBody'])})
+        return record['id'], size, nearest, oracle, None
+    except AssertionError as error:
+        return record['id'], size, None, None, type(error).__name__
 
 
 class NearestCorrectCorpusTests(unittest.TestCase):
@@ -165,7 +174,10 @@ class NearestCorrectCorpusTests(unittest.TestCase):
                  json.loads((ROOT / 'exercises/correct-pools.json').read_text())['pools']}
         if set(pools) != {record['id'] for record in records}:
             raise AssertionError('Every exercise must have a registered private correct pool')
-        cls.results = [corpus_case(record, pools[record['id']]) for record in records]
+        with corpus_feedback() as evaluate:
+            cls.results = [corpus_case(evaluate, record, pools[record['id']]) for record in records]
+        control = next(record for record in records if record['id'] == 'socialMedia-inv4')
+        cls.cold_request = starter_request(control, pools[control['id']])
 
     def test_all_181_starters_complete_the_pool_or_refuse_work_without_partial_minimum(self):
         self.assertEqual(len(self.results), 181)
@@ -199,6 +211,11 @@ class NearestCorrectCorpusTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(count, 338)
         self.assertEqual((nearest['distance'], oracle['distance']), (7, 7))
+        # Optional guidance has an independent 25 ms rendering budget.
+        cold, warm = run_request(self.cold_request), nearest.copy()
+        for response in (cold, warm):
+            response.pop('canonicalStructure', None)
+        self.assertTrue(cold == warm, 'Cold and persistent pool comparisons differ')
         self.assertEqual(nearest['comparison']['evaluatedCandidates'], count)
 
 

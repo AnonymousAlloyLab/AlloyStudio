@@ -8,6 +8,7 @@ public final class TypedSlot implements Comparable<TypedSlot> {
     private final GraphType type;
     private final SlotAlphabet alphabet;
     private final BigInteger ordinal;
+    private final int hashCode;
 
     private TypedSlot(GraphType type, SlotAlphabet alphabet, BigInteger ordinal) {
         this.type = Objects.requireNonNull(type, "type");
@@ -16,6 +17,7 @@ public final class TypedSlot implements Comparable<TypedSlot> {
         if (ordinal.signum() < 0) {
             throw new IllegalArgumentException("Slot ordinal must be non-negative");
         }
+        this.hashCode = Objects.hash(type, alphabet, ordinal);
     }
 
     public static TypedSlot of(GraphType type, SlotAlphabet alphabet, long ordinal) {
@@ -63,6 +65,7 @@ public final class TypedSlot implements Comparable<TypedSlot> {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) return true;
         if (!(other instanceof TypedSlot)) {
             return false;
         }
@@ -74,7 +77,7 @@ public final class TypedSlot implements Comparable<TypedSlot> {
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, alphabet, ordinal);
+        return hashCode;
     }
 
     @Override

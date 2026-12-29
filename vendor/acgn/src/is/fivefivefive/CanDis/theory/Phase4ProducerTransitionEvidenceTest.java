@@ -17,6 +17,7 @@ public final class Phase4ProducerTransitionEvidenceTest {
 
     public static void main(String[] args) {
         testCollisionInsertionEvidence();
+        testInsertionCompressionIsComplete();
         testDirectUnionRehomeEvidence();
         testRestrictionRejectsForgedPostEquation();
         testRebuildDuplicateRetirementEvidence();
@@ -82,6 +83,34 @@ public final class Phase4ProducerTransitionEvidenceTest {
         expectThrows(IllegalStateException.class,
                 () -> event.before().verifyConservationTo(
                         deletedRetirementLedger, event.payload()));
+        assertContinuous(sink.events());
+    }
+
+    private static void testInsertionCompressionIsComplete() {
+        RecordingCertificateTraceSink sink = new RecordingCertificateTraceSink();
+        TypedSlottedPortEGraph graph = new TypedSlottedPortEGraph(sink);
+        for (String name : List.of("first", "second", "first", "third", "second")) {
+            if (graph.status() == GraphStatus.DIRTY) {
+                graph.rebuild();
+            }
+            graph.insertNode(constantNode(name), graph.coherentWitnessFamily());
+        }
+        Map<EClassId, ParentAssignment> parents = graph.parentAssignments();
+        StructuralKey before = graph.stateStructuralKey();
+        int count = sink.events().size();
+        check(parents.size() == 5 && parents.values().stream().filter(ParentAssignment::isRoot)
+                .count() == 3, "Fixture exercises roots and collision paths");
+        for (ParentAssignment assignment : parents.values()) {
+            TypedFindResult result = graph.findWithProvenance(
+                    TypedInvocation.identity(assignment.child()));
+            check(result.leaderInvocation().equals(assignment.parentInvocation())
+                            && result.parentPath().equals(assignment.provenancePath()),
+                    "Explicit find reproduces the entire primitive path after insertion");
+            CertificateVerifier.verify(result.parentCertificate());
+        }
+        check(before.equals(graph.stateStructuralKey()) && parents.equals(graph.parentAssignments())
+                        && count == sink.events().size(),
+                "Full finds after insertion change neither the graph nor the recorded trace");
         assertContinuous(sink.events());
     }
 

@@ -1,6 +1,6 @@
 # AlloyStudio feedback engine
 
-Canonical feedback uses [ACGN / CanDis v3.8.2](https://github.com/AlexandervonWu/ACGN/tree/37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab)
+Canonical feedback uses [ACGN / CanDis v3.8.3](https://github.com/AlexandervonWu/ACGN/tree/0c0347d5884d7441ea826b8cc4c85345d6b01478)
 and its Fast Rewrite metric `typed-fast-distance-v54-predicate-rules`.
 The [vendor manifest](../vendor/acgn/snapshot.json) records the tagged commit,
 file hashes and local changes for source locations, rendering, request limits
@@ -13,11 +13,11 @@ given `sig A { r: set A }`, the predicates `all x,y:A | x->y in r` and
 `r = A->A` now have distance zero. Adding `or x=y` to the quantified body
 allows diagonal tuples to be absent, so the rewrite no longer applies.
 
-Version 3.8.2 preserves the parser's choice of overloaded declaration,
+Canonical feedback preserves the parser's choice of overloaded declaration,
 numeric conversions and the exact contents of string literals. For example,
 given `sig Box { nums: set Int }`, `sum b.nums = 0` compares a sum to zero
 while `b.nums = 0` tests equality with the singleton set containing zero.
-The two predicates now receive a positive Canonical distance. Raw AST
+The two predicates receive a positive Canonical distance. Raw AST
 feedback still compares the original syntax trees.
 
 Build with `./engine/build.sh`. Python 3.10+, a JDK 17+ with `javac`, and
@@ -190,13 +190,12 @@ With the bundled catalogue, `python3 scripts/check_catalogue_feedback.py`
 checks every full reference pool using the oracle and a selected learner
 draft in both feedback modes (724 requests across 181 exercises).
 It also checks the 181 draft minima and all three cost components against
-a digest generated with an independent build of the unmodified v3.8.2 tag.
+a digest generated with an independent build of the unmodified v3.8.3 tag.
 The baseline uses the [selected drafts](../benchmarks/alloy4fun/protocol/quality-selection-181.json)
 and all 7,731 catalogue references. The digest covers the exercise ID, pool
-size, distance, temporal cost, quantifier cost and matrix cost in that order. Compared
-with v3.8, 171 selected drafts kept the same minimum, eight increased and
-two decreased. The catalogue check pins the v3.8.2 digest separately
-because both versions use the same Fast Rewrite metric name.
+size, distance, temporal cost, quantifier cost and matrix cost in that order.
+All 181 selected drafts retained their v3.8.2 minimum distance and cost
+breakdown under v3.8.3. The digest is unchanged.
 
 ## Behavioral rewards and retained instances
 

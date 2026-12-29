@@ -12,10 +12,15 @@ final class TheoryKeys {
     }
 
     static StructuralKey type(GraphType type) {
-        List<StructuralKey> arguments = new ArrayList<>();
-        for (GraphType argument : type.arguments()) {
-            arguments.add(type(argument));
-        }
+        List<StructuralKey> arguments = switch (type.arguments().size()) {
+            case 0 -> Collections.emptyList();
+            case 1 -> Collections.singletonList(type(type.arguments().get(0)));
+            default -> {
+                List<StructuralKey> keys = new ArrayList<>(type.arguments().size());
+                for (GraphType argument : type.arguments()) keys.add(type(argument));
+                yield keys;
+            }
+        };
         return StructuralKey.of(
                 "type/" + type.kind().name(),
                 type.symbol() == null

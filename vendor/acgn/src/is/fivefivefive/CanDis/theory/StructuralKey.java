@@ -8,6 +8,8 @@ import java.util.Objects;
 
 /** Immutable, deterministic, totally ordered structural key. */
 public final class StructuralKey implements Comparable<StructuralKey> {
+    private static final List<String> NO_SCALARS = Collections.unmodifiableList(Collections.emptyList());
+    private static final List<StructuralKey> NO_CHILDREN = Collections.unmodifiableList(Collections.emptyList());
     private final String tag;
     private final List<String> scalars;
     private final List<StructuralKey> children;
@@ -46,6 +48,11 @@ public final class StructuralKey implements Comparable<StructuralKey> {
 
     private static List<String> immutableStrings(List<String> values) {
         Objects.requireNonNull(values, "scalars");
+        if (values.isEmpty()) return NO_SCALARS;
+        if (values.size() == 1) {
+            return Collections.unmodifiableList(Collections.singletonList(
+                    Objects.requireNonNull(values.get(0), "scalar")));
+        }
         List<String> result = new ArrayList<>(values.size());
         for (String value : values) {
             result.add(Objects.requireNonNull(value, "scalar"));
@@ -55,6 +62,11 @@ public final class StructuralKey implements Comparable<StructuralKey> {
 
     private static List<StructuralKey> immutableChildren(List<StructuralKey> values) {
         Objects.requireNonNull(values, "children");
+        if (values.isEmpty()) return NO_CHILDREN;
+        if (values.size() == 1) {
+            return Collections.unmodifiableList(Collections.singletonList(
+                    Objects.requireNonNull(values.get(0), "child key")));
+        }
         List<StructuralKey> result = new ArrayList<>(values.size());
         for (StructuralKey value : values) {
             result.add(Objects.requireNonNull(value, "child key"));
@@ -77,6 +89,7 @@ public final class StructuralKey implements Comparable<StructuralKey> {
     @Override
     public int compareTo(StructuralKey other) {
         Objects.requireNonNull(other, "other");
+        if (this == other) return 0;
         int compared = tag.compareTo(other.tag);
         if (compared != 0) {
             return compared;
@@ -136,9 +149,20 @@ public final class StructuralKey implements Comparable<StructuralKey> {
             return false;
         }
         StructuralKey key = (StructuralKey) other;
-        return tag.equals(key.tag)
-                && scalars.equals(key.scalars)
-                && children.equals(key.children);
+        return hashCode == key.hashCode && tag.equals(key.tag)
+                && sameEntries(scalars, key.scalars)
+                && sameEntries(children, key.children);
+    }
+
+    // Both lists are owned, immutable and random-access. Compare every entry
+    // on a hash collision without allocating nested list iterators.
+    private static <T> boolean sameEntries(List<T> left, List<T> right) {
+        if (left == right) return true;
+        if (left.size() != right.size()) return false;
+        for (int i = 0; i < left.size(); i++) {
+            if (!left.get(i).equals(right.get(i))) return false;
+        }
+        return true;
     }
 
     @Override

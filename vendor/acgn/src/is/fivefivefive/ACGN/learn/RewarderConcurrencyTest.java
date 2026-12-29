@@ -1,8 +1,11 @@
 package is.fivefivefive.ACGN.learn;
 
 import edu.mit.csail.sdg.alloy4.A4Reporter;
+import edu.mit.csail.sdg.alloy4.Err;
 import edu.mit.csail.sdg.parser.CompUtil;
 import edu.mit.csail.sdg.translator.A4Options;
+import edu.mit.csail.sdg.translator.A4Solution;
+import is.fivefivefive.ACGN.util.InstancePool;
 import is.fivefivefive.CanDis.augmentation.AlloyEquivalenceValidator.ExecutionOptions;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import kodkod.engine.fol2sat.NestedSet;
 import kodkod.engine.satlab.SATFactory;
+import parser.etc.Pair;
 
 /** Run in a fresh JVM: concurrent rewards must not discover unrelated solvers. */
 public final class RewarderConcurrencyTest {
@@ -34,6 +38,61 @@ public final class RewarderConcurrencyTest {
         first.forEach(contents::add);
         if (!contents.equals(List.of("outer")) || second.iterator().hasNext()) {
             throw new AssertionError("Adding inner variables changed another solver scope");
+        }
+    }
+
+    private record Usage(InstancePool pool, A4Solution solution, int expected) {}
+
+    private static void checkCandidateEvaluation() throws Exception {
+        // Scope three gives a hit and a miss in each class, independent of solver order.
+        var module = CompUtil.parseEverything_fromString(A4Reporter.NOP,
+                "sig A {} pred oracle { lone A } pred candidate { one A or #A = 2 }");
+        var pools = Rewarder.instances(module, "oracle", Hyperparams.POOL_SIZE);
+        var usage = new ArrayList<Usage>();
+        var exhausted = new InstancePool(1);
+        int correctProduct = 1;
+        for (var pool : List.of(pools.a, pools.b)) {
+            var solution = pool.getHead();
+            int correct = 0;
+            for (int i = 0; i < pool.size(); i++) {
+                // Reference behavior resolves the text separately at every solution.
+                boolean value = (boolean) solution.eval(CompUtil.parseOneExpression_fromString(module, "candidate[]"));
+                boolean hit = value == (pool == pools.a);
+                if (hit) correct++;
+                usage.add(new Usage(pool, solution, pool.getUsageFrequency(solution) + (hit ? 0 : 1)));
+                solution = solution.next();
+            }
+            if (correct == 0 || correct == pool.size() || solution.satisfiable()) {
+                throw new AssertionError("Expected a complete mixed reward fixture for each polarity");
+            }
+            if (pool == pools.a) exhausted.add(solution);
+            correctProduct *= correct;
+        }
+        double expected = (double) correctProduct / (pools.a.size() * pools.b.size());
+        double actual = Rewarder.computeReward(module, pools, "oracle", "candidate", "candidate", Hyperparams.POOL_SIZE);
+        if (actual != expected) throw new AssertionError("Partial reward changed from " + expected + " to " + actual);
+        for (var entry : usage) {
+            if (entry.pool().getUsageFrequency(entry.solution()) != entry.expected()) {
+                throw new AssertionError("Only misclassified solutions should gain a use");
+            }
+        }
+
+        if (Rewarder.computeReward(module, pools, "oracle", "invalid", "(", 1) != 0.0) {
+            throw new AssertionError("Positive parse failure must return zero");
+        }
+        try {
+            Rewarder.computeReward(module, Pair.of(exhausted, pools.b), "oracle", "invalid", "(", 1);
+            throw new AssertionError("Expected a parse failure on the first negative solution");
+        } catch (Err expectedFailure) {
+            // With no positive solution, the negative loop owns the first parse.
+        }
+
+        for (boolean same : List.of(true, false)) {
+            var other = CompUtil.parseEverything_fromString(A4Reporter.NOP,
+                    "sig A {} pred oracle { some A } pred candidate { " + (same ? "some" : "no") + " A }");
+            var otherPools = Rewarder.instances(other, "oracle", 2);
+            double score = Rewarder.computeReward(other, otherPools, "oracle", "candidate", "candidate", 2);
+            if (score != (same ? 1.0 : 0.0)) throw new AssertionError("Candidate binding escaped its module");
         }
     }
 
@@ -88,6 +147,7 @@ public final class RewarderConcurrencyTest {
             if (!ready.await(30, TimeUnit.SECONDS)) throw new AssertionError("Workers not ready");
             start.countDown();
             for (Future<Void> task : tasks) task.get(120, TimeUnit.SECONDS);
+            checkCandidateEvaluation();
             if (probes.get() != 0) throw new AssertionError("Global solver discovery occurred");
         } finally {
             start.countDown();
@@ -97,6 +157,6 @@ public final class RewarderConcurrencyTest {
             }
             SATFactory.extensions.remove(sentinel);
         }
-        System.out.println("RewarderConcurrencyTest: 16 workers, 32 reward assertions passed; unrelated solver probes=0");
+        System.out.println("RewarderConcurrencyTest passed with 16 workers, mixed rewards, LFU and parse checks, zero unrelated solver probes");
     }
 }

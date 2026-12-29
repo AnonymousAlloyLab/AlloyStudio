@@ -16,6 +16,7 @@ public final class SlotPermutationSearchTest {
     private static int checks;
 
     public static void main(String[] args) throws Exception {
+        verifyBlockOrder();
         AlloyTerm mixed = declaration("A", "A", "A", "A", "B", "B", "B", "B");
         verify(mixed, 576, true);
         verify(mixed, 576, false);
@@ -34,6 +35,20 @@ public final class SlotPermutationSearchTest {
                     predicate.getName().equals("p") ? 40_320 : expected, false);
         }
         System.out.println("SlotPermutationSearchTest: " + checks + " checks passed");
+    }
+
+    private static void verifyBlockOrder() {
+        List<Map<String, String>> visits = new ArrayList<>();
+        SlotPermutationSearch.forEach(declaration("B", "A", "B", "A"), true, visits::add);
+        check(visits.size() == 4, "both two-element blocks are visited");
+        for (int i = 0; i < visits.size(); i++) {
+            int a = i / 2;
+            int b = i % 2;
+            check(visits.get(i).equals(Map.of(
+                    "s1", "@group:0:" + a, "s3", "@group:0:" + (1 - a),
+                    "s0", "@group:1:" + b, "s2", "@group:1:" + (1 - b))),
+                    "retained mappings preserve partition order and target ordinals");
+        }
     }
 
     private static AlloyTerm declaration(String... types) {

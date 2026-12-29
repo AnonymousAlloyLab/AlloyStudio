@@ -215,12 +215,18 @@ public class Rewarder {
         }
         String candidateExpression = asAlloyExpression(newPredBody);
         String originalExpression = asAlloyExpression(originalPredName);
+        // Resolve lazily in the first pool that evaluates the formula. Only the
+        // expression is shared across solutions of this module, never its value.
+        Expr candidate = null;
         int posIter = 0;
         int posCount = 0;
         while (posIter < poolSize && posInstance.satisfiable()) {
             boolean result = false;
             try {
-                result = (boolean) posInstance.eval(CompUtil.parseOneExpression_fromString(cm, candidateExpression));
+                if (candidate == null) {
+                    candidate = CompUtil.parseOneExpression_fromString(cm, candidateExpression);
+                }
+                result = (boolean) posInstance.eval(candidate);
             } catch (Exception e) {
                 System.err.println("[REWARDER] Exception in " + newPredName);
                 System.err.println("Error evaluating predicate: " + e.getMessage());                
@@ -240,7 +246,10 @@ public class Rewarder {
         int negIter = 0;
         int negCount = 0;
         while (negIter < poolSize && negInstance.satisfiable()) {
-            boolean result = (boolean) negInstance.eval(CompUtil.parseOneExpression_fromString(cm, candidateExpression));
+            if (candidate == null) {
+                candidate = CompUtil.parseOneExpression_fromString(cm, candidateExpression);
+            }
+            boolean result = (boolean) negInstance.eval(candidate);
             if (!result) {
                 negCount++;
             } else {

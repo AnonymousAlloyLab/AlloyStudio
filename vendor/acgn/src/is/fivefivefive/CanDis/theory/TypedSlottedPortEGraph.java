@@ -1694,9 +1694,8 @@ public final class TypedSlottedPortEGraph {
     }
 
     private void compressAllParentPaths() {
-        for (EClassId id : new ArrayList<>(classes.keySet())) {
-            unionFind.findWithProvenance(
-                    TypedInvocation.identity(eclass(id).interfaceView()));
+        for (TypedEClassRecord record : classes.values()) {
+            unionFind.compressParentPath(record.interfaceView());
         }
     }
 
@@ -2099,7 +2098,9 @@ public final class TypedSlottedPortEGraph {
 
     public synchronized void checkInvariants() {
         unionFind.checkInvariants();
-        if (!classes.keySet().equals(unionFind.interfaces().keySet())) {
+        // One snapshot covers this entire read-only pass under the graph lock.
+        Map<EClassId, TypedEClassInterface> interfaces = unionFind.interfaces();
+        if (!classes.keySet().equals(interfaces.keySet())) {
             throw new IllegalStateException("U and M have different e-class domains");
         }
         NavigableSet<ParentRecordKey> expectedShapeKeys = new TreeSet<>();
@@ -2109,7 +2110,7 @@ public final class TypedSlottedPortEGraph {
             if (!entry.getKey().equals(entry.getValue().id())) {
                 throw new IllegalStateException("E-class record is stored under the wrong id");
             }
-            TypedEClassInterface registered = unionFind.interfaces().get(entry.getKey());
+            TypedEClassInterface registered = interfaces.get(entry.getKey());
             if (!entry.getValue().interfaceView().equals(registered)) {
                 throw new IllegalStateException("U and M disagree on an e-class interface");
             }

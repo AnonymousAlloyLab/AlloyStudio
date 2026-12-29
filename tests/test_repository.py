@@ -32,9 +32,9 @@ class RepositoryTests(unittest.TestCase):
                   for p in vendor.rglob('*') if p.is_file() and p.name != 'snapshot.json'}
         self.assertEqual(actual.keys(), expected.keys())
         self.assertEqual([path for path in expected if actual[path] != expected[path]], [])
-        self.assertEqual(snapshot['upstreamTag'], 'v3.8.2')
-        self.assertEqual(snapshot['commit'], '37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab')
-        self.assertEqual(snapshot['previousUpstreamCommit'], '9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d')
+        self.assertEqual(snapshot['upstreamTag'], 'v3.8.3')
+        self.assertEqual(snapshot['commit'], '0c0347d5884d7441ea826b8cc4c85345d6b01478')
+        self.assertEqual(snapshot['previousUpstreamCommit'], '37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab')
 
         patches = snapshot['localPatches']
         patch_paths = {
@@ -111,7 +111,7 @@ class RepositoryTests(unittest.TestCase):
         records = ''.join(f'{path}\t{upstream_bases.get(path, expected[path])}\n'
                           for path in upstream_paths)
         self.assertEqual(hashlib.sha256(records.encode('utf-8')).hexdigest(),
-                         '9264a5d0d4e3c205355efc4b46302f04cd7e989eb4f962dfd3b1efb599883a3d')
+                         'e10ccaaf8184817d76491a8200d3eb8d93bd5eba04ac78536518519421c0a7b7')
 
     def test_no_credential_files_or_token_patterns_in_delivery_source(self):
         token = re.compile(rb'sk-(?:proj-)?[A-Za-z0-9_-]{40,}')

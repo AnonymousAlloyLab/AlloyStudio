@@ -25,8 +25,13 @@ class AcgnPerformanceTests(unittest.TestCase):
             'is.fivefivefive.CanDis.GuardedDomainCarriersTest': 'Guarded domain carrier checks passed:',
             'is.fivefivefive.CanDis.CrossPhaseDeclarationPresentationTest':
                 'Cross-phase declaration presentations passed for both scorers and both directions',
+            'is.fivefivefive.CanDis.core.egraph.SlotBindingBlocksTest': 'SlotBindingBlocksTest:',
+            'is.fivefivefive.CanDis.core.egraph.SlotPermutationSearchTest': 'SlotPermutationSearchTest:',
+            'is.fivefivefive.CanDis.theory.TheoryStateTest': 'TheoryStateTest passed:',
+            'is.fivefivefive.CanDis.theory.Phase4ProducerTransitionEvidenceTest':
+                'Phase4ProducerTransitionEvidenceTest passed:',
             'is.fivefivefive.ACGN.learn.RewarderConcurrencyTest':
-                '16 workers, 32 reward assertions passed; unrelated solver probes=0',
+                '16 workers, mixed rewards, LFU and parse checks, zero unrelated solver probes',
         }
         with tempfile.TemporaryDirectory(prefix='acgn-v38-controls-') as directory:
             dependencies = runtime_classpath(ROOT)

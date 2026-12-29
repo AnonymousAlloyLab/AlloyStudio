@@ -99,6 +99,15 @@ final class TypedRenamedUnionFind {
         return find(invocation, false);
     }
 
+    /** Insertion needs only the writes of a find. Roots have no path to shorten. */
+    synchronized void compressParentPath(TypedEClassInterface eclass) {
+        if (isLeader(eclass.id())) {
+            requireRegistered(eclass);
+            return;
+        }
+        findWithProvenance(TypedInvocation.identity(eclass));
+    }
+
     private TypedFindResult find(TypedInvocation invocation, boolean compress) {
         Objects.requireNonNull(invocation, "invocation");
         requireRegistered(invocation.eclass());
@@ -119,7 +128,8 @@ final class TypedRenamedUnionFind {
         ParentAssignment current = assignment(id);
         if (current.isRoot()) {
             visiting.remove(id);
-            return ParentPath.identity(current.child());
+            // The root assignment already owns this immutable identity path.
+            return current.provenancePath();
         }
         ParentPath tail = pathToRoot(
                 current.parentInvocation().eclass().id(), visiting, compress);

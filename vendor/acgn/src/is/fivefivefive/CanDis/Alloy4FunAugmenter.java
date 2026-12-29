@@ -240,9 +240,7 @@ public class Alloy4FunAugmenter {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         ConcurrentMap<String, RawAstTree> astCache = new ConcurrentHashMap<>();
-        ConcurrentMap<RepresentationKey, Canonical.Prepared> canonicalCache = new ConcurrentHashMap<>();
-        ConcurrentMap<RepresentationKey, CanonicalAlloyPipeline.Prepared> exactCache =
-                new ConcurrentHashMap<>();
+        ReferencePreparations preparations = new ReferencePreparations();
         int canonicalWorkers = ExperimentMemoryBudget.effectiveWorkers(options.threadCount);
         Semaphore canonicalPermits = new Semaphore(canonicalWorkers, true);
         if (!options.verbose) {
@@ -274,8 +272,6 @@ public class Alloy4FunAugmenter {
                                 files.get(fileIndex),
                                 options.verbose,
                                 astCache,
-                                canonicalCache,
-                                exactCache,
                                 canonicalPermits)));
                 active.put(future, fileIndex);
             }
@@ -308,6 +304,7 @@ public class Alloy4FunAugmenter {
                 try {
                     IndexedModelRecord indexed = future.get();
                     index = indexed.index;
+                    preparations.accept(indexed);
                     records.set(index, indexed.record);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -327,8 +324,6 @@ public class Alloy4FunAugmenter {
                                     files.get(fileIndex),
                                     options.verbose,
                                     astCache,
-                                    canonicalCache,
-                                    exactCache,
                                     canonicalPermits)));
                     active.put(next, fileIndex);
                 }
@@ -346,8 +341,6 @@ public class Alloy4FunAugmenter {
                                     files.get(failedIndex),
                                     options.verbose,
                                     astCache,
-                                    canonicalCache,
-                                    exactCache,
                                     canonicalPermits)));
                 }
             }
@@ -373,6 +366,7 @@ public class Alloy4FunAugmenter {
                     ModelRecord initial = records.get(retry.index);
                     retry.record.retriedAfterFailure = true;
                     retry.record.initialParseError = initial.error;
+                    preparations.accept(retry);
                     records.set(retry.index, retry.record);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -385,8 +379,6 @@ public class Alloy4FunAugmenter {
             }
             retryProgress.finish(retried);
             astCache.clear();
-            canonicalCache.clear();
-            exactCache.clear();
             return records;
         } finally {
             executor.shutdownNow();
@@ -402,8 +394,6 @@ public class Alloy4FunAugmenter {
             Path file,
             boolean verbose,
             ConcurrentMap<String, RawAstTree> astCache,
-            ConcurrentMap<RepresentationKey, Canonical.Prepared> canonicalCache,
-            ConcurrentMap<RepresentationKey, CanonicalAlloyPipeline.Prepared> exactCache,
             Semaphore canonicalPermits) {
         ModelRecord record = new ModelRecord(inputRoot, file);
         try {
@@ -453,20 +443,12 @@ public class Alloy4FunAugmenter {
                 if (studentGraph == null || oracleGraph == null) {
                     record.error = "Could not find both predicate graphs in MASG forest.";
                 } else {
-                    record.studentCanonical = canonicalCache.computeIfAbsent(
-                            RepresentationKey.student(record),
-                            key -> Canonical.prepareIndependent(studentGraph));
-                    record.oracleCanonical = canonicalCache.computeIfAbsent(
-                            RepresentationKey.oracle(record),
-                            key -> Canonical.prepareIndependent(oracleGraph));
-                    record.studentExact = exactCache.computeIfAbsent(
-                            RepresentationKey.student(record),
-                            key -> CanonicalAlloyPipeline.prepare(record.studentCanonical)
-                                    .compactForComparison());
-                    record.oracleExact = exactCache.computeIfAbsent(
-                            RepresentationKey.oracle(record),
-                            key -> CanonicalAlloyPipeline.prepare(record.oracleCanonical)
-                                    .compactForComparison());
+                    record.studentCanonical = Canonical.prepareIndependent(studentGraph);
+                    record.oracleCanonical = Canonical.prepareIndependent(oracleGraph);
+                    record.studentExact = CanonicalAlloyPipeline.prepare(record.studentCanonical)
+                            .compactForComparison();
+                    record.oracleExact = CanonicalAlloyPipeline.prepare(record.oracleCanonical)
+                            .compactForComparison();
                     record.legacyCanonicalSize = Canonical.canonicalFormSize(record.studentCanonical);
                     record.canonicalSize = record.studentExact.repairObservationSize();
                 }
@@ -3554,6 +3536,46 @@ public class Alloy4FunAugmenter {
         }
     }
 
+    /**
+     * Only the completion consumer touches these maps. Keep the earliest successful
+     * source for each reference, even when a lower file index succeeds on retry.
+     * Preserve all ASTs, bodies and counts for the ordered pool pass.
+     */
+    private static final class ReferencePreparations {
+        private record Student(String group, String fingerprint) {}
+        private final Map<String, IndexedModelRecord> oracles = new HashMap<>();
+        private final Map<Student, IndexedModelRecord> students = new HashMap<>();
+
+        private void accept(IndexedModelRecord result) {
+            ModelRecord record = result.record;
+            if (!record.success() || record.astIdenticalStudentOracle
+                    || !"CORRECT".equals(record.statusFolder)) {
+                return;
+            }
+            String group = record.groupKey();
+            ModelRecord unusedOracle = displaced(oracles, group, result);
+            if (unusedOracle != null) {
+                unusedOracle.oracleCanonical = null;
+                unusedOracle.oracleExact = null;
+            }
+            Student key = new Student(group, record.studentAst.fingerprint);
+            ModelRecord unusedStudent = displaced(students, key, result);
+            if (unusedStudent != null) {
+                unusedStudent.studentCanonical = null;
+                unusedStudent.studentExact = null;
+            }
+        }
+
+        private static <K> ModelRecord displaced(
+                Map<K, IndexedModelRecord> winners, K key, IndexedModelRecord candidate) {
+            IndexedModelRecord previous = winners.putIfAbsent(key, candidate);
+            if (previous == null) return null;
+            if (previous.index < candidate.index) return candidate.record;
+            winners.put(key, candidate);
+            return previous.record;
+        }
+    }
+
     private static final class IndexedModelRecord {
         private final int index;
         private final ModelRecord record;
@@ -3615,10 +3637,16 @@ public class Alloy4FunAugmenter {
                         oracleSource);
                 Set<String> fingerprints = new HashSet<>();
                 truthCandidateCount++;
-                addAstDistinctReference(oracle, fingerprints);
+                fingerprints.add(oracle.ast.fingerprint);
+                references.add(oracle);
                 int index = 0;
                 for (ModelRecord record : correct) {
                     truthCandidateCount++;
+                    // Duplicate preparations may already have been released.
+                    if (!fingerprints.add(record.studentAst.fingerprint)) {
+                        astDuplicateTruthCount++;
+                        continue;
+                    }
                     Reference reference = new Reference(
                             invariantId + "_correct_" + index,
                             "correct-student",
@@ -3627,9 +3655,8 @@ public class Alloy4FunAugmenter {
                             record.studentCanonical,
                             record.studentExact,
                             record);
-                    if (addAstDistinctReference(reference, fingerprints)) {
-                        index++;
-                    }
+                    references.add(reference);
+                    index++;
                 }
             } catch (VirtualMachineError error) {
                 throw error;
@@ -3641,15 +3668,6 @@ public class Alloy4FunAugmenter {
                 releaseCorrectRepresentations();
                 releaseOracleRepresentations();
             }
-        }
-
-        private boolean addAstDistinctReference(Reference reference, Set<String> fingerprints) {
-            if (!fingerprints.add(reference.ast.fingerprint)) {
-                astDuplicateTruthCount++;
-                return false;
-            }
-            references.add(reference);
-            return true;
         }
 
         private void releaseCorrectRepresentations() {
@@ -3820,13 +3838,6 @@ public class Alloy4FunAugmenter {
                     record.relativePath + '\0' + record.groupKey() + '\0' + record.prelude,
                     record.studentBody,
                     record.studentAst.fingerprint);
-        }
-
-        private static RepresentationKey oracle(ModelRecord record) {
-            return new RepresentationKey(
-                    record.relativePath + '\0' + record.groupKey() + '\0' + record.prelude,
-                    record.oracleBody,
-                    record.oracleAst.fingerprint);
         }
 
         @Override

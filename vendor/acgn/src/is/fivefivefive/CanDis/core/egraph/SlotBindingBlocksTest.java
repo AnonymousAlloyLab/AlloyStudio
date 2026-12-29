@@ -33,6 +33,10 @@ public final class SlotBindingBlocksTest {
                 pred branches { (all a:A | some a) and (all b:B | some b) }
                 pred domainLeft { all a:A, b:Sub | some a.r }
                 pred domainRight { all a:A, b:Sub | some b.r }
+                pred ordered { all a,b,c:A | a in b and b in c and a in b }
+                pred shuffled { all c,b,a:A | b in c and a in b and a in b }
+                pred subsetOrder { all a:A, b:Sub | a in b and b in a }
+                pred subsetReverse { all b:Sub, a:A | b in a and a in b }
                 assert c1 { p iff q }
                 assert c2 { e iff f }
                 assert c3 { single iff reversed }
@@ -57,6 +61,13 @@ public final class SlotBindingBlocksTest {
                 check(new SlottedEGraph(typed).compare(terms.get(pair[0]), terms.get(pair[1])).distance == 0,
                         "zero comparison: " + pair[0]);
                 check(left.equals(SlottedEGraph.alphaRepresentative(left)), "block normalization idempotent");
+            }
+            for (String[] pair : new String[][] {{"ordered", "shuffled"}, {"subsetOrder", "subsetReverse"}}) {
+                for (boolean uncapped : List.of(false, true)) {
+                    var left = SlotCanonicalizer.canonicalize(terms.get(pair[0]), uncapped);
+                    var right = SlotCanonicalizer.canonicalize(terms.get(pair[1]), uncapped);
+                    check(left.equals(right), "Domain and repeated-operand order: " + pair[0]);
+                }
             }
             for (String name : List.of("temporal", "mixed", "dependent", "disjoint", "branches")) {
                 AlloyTerm before = terms.get(name), after = SlottedEGraph.alphaRepresentative(before);

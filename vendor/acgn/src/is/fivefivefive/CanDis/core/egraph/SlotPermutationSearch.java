@@ -17,7 +17,7 @@ final class SlotPermutationSearch {
     private final Consumer<Map<String, String>> visitor;
     private long candidates;
 
-    private record Block(String type, List<String> names) {}
+    private record Block(List<String> names, List<String> labels) {}
 
     private SlotPermutationSearch(AlloyTerm term, boolean uncapped,
             Consumer<Map<String, String>> visitor) {
@@ -61,9 +61,14 @@ final class SlotPermutationSearch {
     }
 
     private void addPartitions(Map<String, LinkedHashSet<String>> partitions, boolean includeSingletons) {
-        for (var partition : partitions.entrySet()) {
-            if (includeSingletons || partition.getValue().size() > 1) {
-                blocks.add(new Block(partition.getKey(), List.copyOf(partition.getValue())));
+        for (var partition : partitions.values()) {
+            if (includeSingletons || partition.size() > 1) {
+                // A target name depends on its block and ordinal alone.
+                List<String> labels = new ArrayList<>(partition.size());
+                for (int ordinal = 0; ordinal < partition.size(); ordinal++) {
+                    labels.add("@group:" + blocks.size() + ':' + ordinal);
+                }
+                blocks.add(new Block(List.copyOf(partition), List.copyOf(labels)));
             }
         }
     }
@@ -88,7 +93,7 @@ final class SlotPermutationSearch {
         do {
             Map<String, String> extended = new HashMap<>(names);
             for (int i = 0; i < permutation.length; i++) {
-                extended.put(block.names().get(i), "@group:" + index + ':' + permutation[i]);
+                extended.put(block.names().get(i), block.labels().get(permutation[i]));
             }
             visit(index + 1, extended);
             if (!uncapped && candidates >= MAX_CANDIDATES) return;

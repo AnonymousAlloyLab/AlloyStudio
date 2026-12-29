@@ -81,7 +81,8 @@ public final class ParentAssignment {
         return child.equals(parentInvocation.eclass())
                 && provenancePath.isIdentity()
                 && parentInvocation.embedding().equals(
-                        TypedEmbedding.identity(child.exposedSlots()));
+                        // An empty path stores the validated identity at its start.
+                        provenancePath.compositeEmbedding());
     }
 
     public StructuralKey structuralKey() {

@@ -25,6 +25,7 @@ public final class GraphType implements Comparable<GraphType> {
     private final Kind kind;
     private final String symbol;
     private final List<GraphType> arguments;
+    private final int hashCode;
 
     private GraphType(Kind kind, String symbol, List<GraphType> arguments) {
         this.kind = Objects.requireNonNull(kind, "kind");
@@ -36,6 +37,7 @@ public final class GraphType implements Comparable<GraphType> {
         }
         this.arguments = Collections.unmodifiableList(copied);
         validateShape();
+        this.hashCode = Objects.hash(kind, symbol, this.arguments);
     }
 
     public static GraphType typeVariable(String name) {
@@ -213,6 +215,7 @@ public final class GraphType implements Comparable<GraphType> {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) return true;
         if (!(other instanceof GraphType)) {
             return false;
         }
@@ -224,7 +227,7 @@ public final class GraphType implements Comparable<GraphType> {
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, symbol, arguments);
+        return hashCode;
     }
 
     @Override

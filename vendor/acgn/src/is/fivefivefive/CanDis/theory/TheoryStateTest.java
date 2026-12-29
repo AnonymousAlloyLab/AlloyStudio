@@ -23,6 +23,7 @@ public final class TheoryStateTest {
     }
 
     public static void main(String[] args) {
+        testStructuralKeys();
         testCanonicalShapesAndWitnesses();
         testTypedSymmetryCarrier();
         testLazyGroupClosureBoundary();
@@ -33,6 +34,38 @@ public final class TheoryStateTest {
         testMutationBoundary();
         System.out.println("TheoryStateTest passed: " + checks
                 + " checks; deterministic seed=" + SEED);
+    }
+
+    private static void testStructuralKeys() {
+        var scalars = new ArrayList<>(List.of("Aa"));
+        var children = new ArrayList<>(List.of(StructuralKey.leaf("v", "Aa")));
+        var original = StructuralKey.of("k", scalars, children);
+        var equal = StructuralKey.of("k", List.of("Aa"), List.of(StructuralKey.leaf("v", "Aa")));
+        scalars.set(0, "BB");
+        children.set(0, StructuralKey.leaf("v", "BB"));
+        var collision = StructuralKey.of("k", scalars, children);
+        check(original.equals(equal) && original.compareTo(equal) == 0
+                && original.stableString().equals(equal.stableString()), "Owned list snapshots");
+        check(original.hashCode() == collision.hashCode() && !original.equals(collision)
+                && original.compareTo(collision) < 0, "Full comparison on a hash collision");
+        check(!original.equals(StructuralKey.of("k", original.scalars(), children)),
+                "Nested collisions do not imply equality");
+        expectThrows(NullPointerException.class, () -> StructuralKey.leaf("v", (String) null));
+        expectThrows(NullPointerException.class, () -> StructuralKey.branch("v",
+                Collections.singletonList(null)));
+        expectThrows(UnsupportedOperationException.class, () -> original.scalars().clear());
+        expectThrows(UnsupportedOperationException.class, () -> original.children().clear());
+        expectThrows(UnsupportedOperationException.class, () -> children.get(0).children().clear());
+        for (GraphType type : List.of(GraphType.INT, USER, USER_REL, USER_PAIR,
+                GraphType.arrow(USER_PAIR, GraphType.BOOL))) {
+            var slot = TypedSlot.source(type, 27);
+            check(type.hashCode() == java.util.Objects.hash(type.kind(), type.symbol(), type.arguments())
+                    && slot.hashCode() == java.util.Objects.hash(type, slot.alphabet(), slot.ordinal()),
+                    "Retain exact type and slot hashes");
+            var first = TheoryKeys.type(type);
+            var second = TheoryKeys.type(type);
+            check(first != second && first.equals(second), "Independent type key occurrences");
+        }
     }
 
     private static void testCanonicalShapesAndWitnesses() {
@@ -226,6 +259,11 @@ public final class TheoryStateTest {
                 middle, new TypedInvocation(leader, leaderIntoMiddle));
         ParentPath expectedPath = ParentPath.direct(childToMiddle)
                 .andThen(ParentPath.direct(middleToLeader));
+        check(ParentAssignment.root(child).isRoot()
+                && ParentAssignment.compressed(ParentPath.identity(child)).isRoot()
+                && !ParentAssignment.direct(childToMiddle).isRoot()
+                && !ParentAssignment.compressed(expectedPath).isRoot(),
+                "Root identity for direct, empty and compressed paths");
         check(expectedPath.compositeEmbedding().apply(li).equals(ai1),
                 "Parent path composes from leader interface into child interface");
         expectThrows(IllegalArgumentException.class, () -> ParentPath.direct(childToMiddle)

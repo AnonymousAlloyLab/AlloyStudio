@@ -16,11 +16,11 @@ from runtime_dependencies import open_engine_admission
 from scripts.calibrate_work_budget import catalogue, request
 
 
-# Independent v3.8.2 (37b8cb94) baseline for the 181 quality-selection drafts.
+# Independent v3.8.3 (0c0347d5) baseline for the 181 quality-selection drafts.
 # Prepare each endpoint with Canonical.prepareIndependent, select the first
 # minimum over the complete pool and replay it with Canonical.evaluateWithTrace.
 # Hash UTF-8 TSV rows sorted by exercise ID, with LF endings and no header.
-V382_DRAFT_SHA256 = '0c80e81d4b8ed4cc1a280b718457f5bdb007c909a7c257c5e7309a42aaf3c705'
+V383_DRAFT_SHA256 = '0c80e81d4b8ed4cc1a280b718457f5bdb007c909a7c257c5e7309a42aaf3c705'
 
 
 def main():
@@ -72,12 +72,12 @@ def main():
         scores = sorted(score for *_, score in rows if score is not None)
         records = ''.join('\t'.join(map(str, score)) + '\n' for score in scores)
         digest = hashlib.sha256(records.encode('utf-8')).hexdigest()
-        matches = len(scores) == len(exercises) and digest == V382_DRAFT_SHA256
+        matches = len(scores) == len(exercises) and digest == V383_DRAFT_SHA256
         passed = not failed and matches
         print(json.dumps({'status': 'PASS' if passed else 'FAIL', 'exercises': len(exercises),
                           'referenceBodies': sum(len(refs) for _, refs, _ in exercises),
                           'passed': Counter(kind + '-' + metric for _, kind, metric, ok, _ in rows if ok),
-                          'canonicalDrafts': {'count': len(scores), 'sha256': digest, 'matchesV382': matches},
+                          'canonicalDrafts': {'count': len(scores), 'sha256': digest, 'matchesV383': matches},
                           'failed': failed, 'jvmLaunches': pool.stats()['launches']}, indent=2))
         return int(not passed)
     finally:

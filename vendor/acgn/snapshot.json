@@ -1,6 +1,6 @@
 {
   "source": "/home/augustus/ACGN",
-  "commit": "37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab",
+  "commit": "0c0347d5884d7441ea826b8cc4c85345d6b01478",
   "files": [
     {
       "path": "LICENSE",
@@ -216,11 +216,11 @@
     },
     {
       "path": "src/is/fivefivefive/ACGN/learn/Rewarder.java",
-      "sha256": "e86c4c9eac5a1e64bc2a1b1a2d56e61e44eb8a9eb6e354029ff0c3d2c8673645"
+      "sha256": "7969373b0e4d1872c78d1770c14d0c476474b224d451e3e2e11f07dbc49c2d2f"
     },
     {
       "path": "src/is/fivefivefive/ACGN/learn/RewarderConcurrencyTest.java",
-      "sha256": "4bbe8f2bbb3dcad1c93f5679e7ccdc4ba60894118444878e571460be45c7377a"
+      "sha256": "3bf9ace0af55695abe62a3928d6caad5d2e9a81ba9cf8c6aa13576963ce435b3"
     },
     {
       "path": "src/is/fivefivefive/ACGN/learn/Trainer.java",
@@ -432,7 +432,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/Alloy4FunAugmenter.java",
-      "sha256": "ea1c2db55e7d7381e0a8eef8fe0f2fdc52197d455d64a8287d23bab329e9e9bd"
+      "sha256": "909cc142330e35dfbc8a4a0d67faed205b3aadbe81ece613586f31b03be5eb7a"
     },
     {
       "path": "src/is/fivefivefive/CanDis/AlloySourceRuleRegressionTest.java",
@@ -1848,19 +1848,19 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/egraph/SlotBindingBlocksTest.java",
-      "sha256": "9384f570f93c7d58d1dc8cc9b24af2a84261ebe8974318428ade3a78adc2ab14"
+      "sha256": "9ecf6cfd5f95ac5b8a6f2d638b233fc4cc5cbc5d082b4b1a053dc7920f23fd86"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/egraph/SlotCanonicalizer.java",
-      "sha256": "5411ee66e09fec71fb010d9e7d2154f2db55758d418bdb9ea3249cf942900e7f"
+      "sha256": "0fc235744334213f269607a9c58bbb0ee57a064f01665b7dd2b9c383bdf0b01b"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/egraph/SlotPermutationSearch.java",
-      "sha256": "8d8eee047eee56e090c961fccc09ce839c788f4f681dc00787d2f4fc944f53a4"
+      "sha256": "515187d47e598d981ba276fbc9f9a9cbff37df094a67981e1f231581d68de48c"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/egraph/SlotPermutationSearchTest.java",
-      "sha256": "72cad68d7cf26f6de9960ad827cef92f87ee31bce494d26bbaf83c9971df07ee"
+      "sha256": "0c0a431165aaf0e7488df1b7c619d9b406e129d88a4da6b00bde2b28c0ce52a3"
     },
     {
       "path": "src/is/fivefivefive/CanDis/core/egraph/SlotRewriteOrderTest.java",
@@ -2436,7 +2436,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/GraphType.java",
-      "sha256": "73b8ee9091e3afd0aa0c47a0d5976eb54ac68c887cb6390b5b34dd1ce2103726"
+      "sha256": "6067aa0715bd302ad8a2e27b2a06381d6023f86c1f99b8d1680f21d52cca0057"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/GuardedJoinCertificate.java",
@@ -2560,7 +2560,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/ParentAssignment.java",
-      "sha256": "e581621a1d38c0a1b15490d10d24517fad616d2279ef395d5ecf3835ae0af452"
+      "sha256": "330d86c61f9ea3f7925f632d8fb00a547d527a5effa6082223602154ee241c50"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/ParentEdgeCertificate.java",
@@ -2580,7 +2580,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/Phase4ProducerTransitionEvidenceTest.java",
-      "sha256": "964e6fdaceebdc52ebf1ee81e08e693f945b5389c2b31856694f397b9b3ee969"
+      "sha256": "7d0e464e4b5bb5e960d83f6a160b4d7a3ce38cf080057a7ff14f30646e495fd4"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/Phase6SemanticOrderProducerRegressionTest.java",
@@ -2692,7 +2692,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/StructuralKey.java",
-      "sha256": "ceb4fb845d3a06f6f2ee7940d9d547226e726dfa58a198fcfc9f4caf0767ec46"
+      "sha256": "b60c2e75de88addceeadade355e637498090e4d3414a2cc78ea50773cc6116ff"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/StructuralKeyDag.java",
@@ -2736,7 +2736,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TheoryKeys.java",
-      "sha256": "a95c2b9a5f371eff4297c09d94011565d7e995e987931d70459044b369818d2e"
+      "sha256": "fb1ee1d6ae0089ad5b26d53e9fabf5885e3507943b090fe052f3ac0f043d1277"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TheoryLeaderKernelTest.java",
@@ -2752,7 +2752,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TheoryStateTest.java",
-      "sha256": "fe6721b811d25fba680fd530d36b4e50444d4934a7eb27d5ec187f44e7daa361"
+      "sha256": "ffeab6bfb369e1f1b55a08d4c255a86d6440b777346df25c83ad7c44ded985c2"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedAlphaEquivalence.java",
@@ -2800,7 +2800,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedRenamedUnionFind.java",
-      "sha256": "e9d4af6cf9031b39d093ba3c8d008897ea852daa9515334f81c13cc20f20ff52"
+      "sha256": "8642456ea812838177ff19bbc571bcb774f53b5a2a643697e92634bb6d4152bb"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedRenaming.java",
@@ -2812,7 +2812,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedSlot.java",
-      "sha256": "fda45b6a3ef062ef12a4744b5f8eb50e43069518dbdfda68f42cf57e09f9cd0b"
+      "sha256": "ddc623c020c01bc36b2a2cf1217ab25631cb0741a90783458508df809f4830e2"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedSlotContext.java",
@@ -2820,7 +2820,7 @@
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedSlottedPortEGraph.java",
-      "sha256": "dbab02ff418accd11390dc5662eb18c935c3a1e0e7ab2f900e8abf23eac50293"
+      "sha256": "fa4158bca642ba55bdac1159f73854f00a2c1480c8c876ff4f33df46e8aa623d"
     },
     {
       "path": "src/is/fivefivefive/CanDis/theory/TypedSymmetryGroup.java",
@@ -3021,7 +3021,7 @@
       ]
     }
   ],
-  "previousUpstreamCommit": "9e7c51c82438450cb5eb4c6c4f56b9cccd424d4d",
+  "previousUpstreamCommit": "37b8cb94cae5ab5f1c2acfd945713a7780bcb7ab",
   "astViewVersion": "acgn-semantic-ast-noop-body-erasure-v1",
-  "upstreamTag": "v3.8.2"
+  "upstreamTag": "v3.8.3"
 }

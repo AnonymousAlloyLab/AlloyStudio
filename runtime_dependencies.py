@@ -63,7 +63,7 @@ REQUIRED_CLASSES = (
     'live/EngineWorker.class', 'live/WorkerJson.class', 'live/WorkerSafety.class', 'live/WorkerSafety$PoisonedWorker.class',
     'live/UploadInspector.class', 'live/UploadInspector$Declaration.class',
     'live/ExerciseValidator.class', 'live/ExerciseValidator$Rejected.class',
-    'live/ParameterContext.class',
+    'live/ParameterContext.class', 'edu/mit/csail/sdg/parser/StudioExpressionParser.class',
     'live/PracticeDependencyGuard.class', 'live/PracticeDependencyGuard$InvalidSelection.class',
     'live/PracticeDependencyGuard$UnsolvedCall.class', 'live/PracticeDependencyGuard$UnsafeContext.class',
     'live/BridgePolicies.class', 'live/VerifiedPoolSelection.class', 'live/VerifiedPoolSelection$Result.class',

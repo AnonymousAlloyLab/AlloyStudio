@@ -51,6 +51,12 @@ the same selector and echo `requestedMetric`. Both modes compare the complete
 oracle-inclusive correct pool. Feedback caches and browser request identities
 include the selected metric; behavioral examples still compare to the oracle.
 
+Each full-module parse gets a fresh in-memory Alloy source map. Persistent
+workers give each input a distinct path in the job directory for source
+locations and relative imports, without writing learner or reference files.
+The 64 MiB cumulative limit per job counts raw UTF-8 input before line ending
+normalization. Other JVM and solver scratch files still use owned directories.
+
 AST mode uses the vendored `OrderedTreeEditDistance` Zhang–Shasha routine with
 `DatasetConventions.rawAstLabel/rawAstChildren`, rooted at `Predicate.getBody()`.
 It removes `Body` and synthetic `NOOP` wrappers before counting, indexing and
@@ -125,6 +131,13 @@ Its private input contains `studentSource`, `studentBody`, `oracleSource`, and
 match after removing the selected body. Recursive predicates and facts/shared
 helpers depending on that predicate are rejected. The learner expression is
 then evaluated in the oracle module with shared signature identities.
+
+`StudioExpressionParser` uses the bundled Alloy 6.2 package-local expression
+resolver with a writable warning list. Valid multi-clause bodies can generate
+implicit conjunction warnings. A missing list in the upstream expression
+helper can turn those warnings into fatal worker errors. When upgrading Alloy,
+check both behavioral evaluation and upload equivalence on parameterized and
+plain predicates before removing or changing this adapter.
 
 The worker uses ACGN's scope/pool constants and Rewarder product formula, with
 all reachable model facts conjoined to every sampling and category query.

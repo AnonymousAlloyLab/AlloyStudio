@@ -6,8 +6,7 @@ import edu.mit.csail.sdg.alloy4.Util;
 import edu.mit.csail.sdg.parser.CompModule;
 import edu.mit.csail.sdg.parser.CompUtil;
 import is.fivefivefive.CanDis.core.EGraphNode;
-import java.io.IOException;
-import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -15,7 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.UUID;
 
-/** Worker-only parser ownership and poison boundary; one-shot behavior is retained. */
+/** Per-parse Alloy source maps and the persistent worker's poison boundary. */
 final class WorkerSafety {
     static {
         // SLF4J 2 can cache stderr before a solver starts. Keep private solver
@@ -47,27 +46,22 @@ final class WorkerSafety {
         // is capped upstream, and its size is charged before any parse work.
         is.fivefivefive.CanDis.WorkBudget.charge(source.length());
         Path directory = JOB.get();
+        Path file;
         if (directory == null) {
-            // Alloy's source map preserves full module resolution and positions
-            // without writing a temporary file for every reference candidate.
-            String filename = Util.canon(Path.of(System.getProperty("java.io.tmpdir"),
-                    "alloy_heredoc" + UUID.randomUUID() + ".als").toString());
-            var sources = new LinkedHashMap<String, String>();
-            sources.put(filename, source);
-            return CompUtil.parseEverything_fromFile(A4Reporter.NOP, sources, filename);
-        }
-        // This is exactly CompUtil.parseEverything_fromString's parser path,
-        // but supplies an owned file to flushModelToFile: no deleteOnExit entry.
-        // Files remain until all parser/source-location users finish the job.
-        try {
-            sourceBytes += source.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            file = Path.of(System.getProperty("java.io.tmpdir"), "alloy_heredoc" + UUID.randomUUID() + ".als");
+        } else {
+            sourceBytes += source.getBytes(StandardCharsets.UTF_8).length;
             if (sourceBytes > 67_108_864L) throw new ErrorFatal("Owned parser storage limit reached");
-            Path file = directory.resolve("source-" + (++parses) + ".als");
-            CompUtil.flushModelToFile(source, file.toFile());
-            return CompUtil.parseEverything_fromFile(A4Reporter.NOP, null, file.toString());
-        } catch (IOException error) {
-            throw new ErrorFatal("Owned parser storage unavailable", error);
+            file = directory.resolve("source-" + (++parses) + ".als");
+            // Match Util.readAll on the former worker file, after charging raw bytes.
+            source = Util.convertLineBreak(source);
         }
+        // Alloy mutates this map while resolving imports. Give every parse its
+        // own map and canonical path for relative imports and source locations.
+        String filename = Util.canon(file.toString());
+        var sources = new LinkedHashMap<String, String>();
+        sources.put(filename, source);
+        return CompUtil.parseEverything_fromFile(A4Reporter.NOP, sources, filename);
     }
 
     static void rethrowFatal(Throwable error) {

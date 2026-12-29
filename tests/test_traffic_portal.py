@@ -109,6 +109,28 @@ class TrafficPortalTests(unittest.TestCase):
 
 
 class PortalLifecycleTests(unittest.TestCase):
+    def test_startup_and_publication_release_only_the_validated_pool_export(self):
+        source = server.load_store(server.ROOT)
+        export = source.pools_document
+        with patch.object(server, 'load_store', return_value=source):
+            app = server.Portal(('127.0.0.1', 0), engine_mode='oneshot')
+        self.addCleanup(app.server_close)
+
+        def check_view():
+            view = app.snapshot
+            self.assertEqual(view.pools_document, {})
+            self.assertIs(source.pools_document, export)
+            self.assertTrue(export['pools'])
+            for field, value in vars(source).items():
+                if field != 'pools_document':
+                    self.assertIs(getattr(view, field), value, field)
+
+        check_view()
+        generation = app.generation
+        app.snapshot = source
+        self.assertNotEqual(app.generation, generation)
+        check_view()
+
     def test_auth_or_prior_drain_failure_allocates_no_scheduler_or_worker(self):
         for failing in ('AuthManager', 'open_engine_admission'):
             with self.subTest(failing=failing), patch.object(server, 'load_store', return_value=object()), \

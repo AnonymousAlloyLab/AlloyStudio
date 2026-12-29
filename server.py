@@ -2,7 +2,7 @@
 """Local Alloy practice portal; private exercise records never become HTTP files."""
 import argparse
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -24,7 +24,7 @@ from execution_profile import resolve_profile
 from traffic_scheduler import Scheduler, EvidenceStore, CapacityError, Superseded, encode
 from traffic_http import BoundedHTTPServer, TrafficProfile, DeadlineReader, HTTPInputError, bounded_json
 from traffic_decode import strict_request_line, strict_request_headers
-from exercise_store import load_store, StoreError, parse_json, exercise_version, content_version
+from exercise_store import Snapshot, load_store, StoreError, parse_json, exercise_version, content_version
 from practice_dependencies import render_context, validate_plan
 from practice_progress import CompletionAuthority, ProgressError
 from difficulty_store import DifficultyStore, DifficultyUnavailable
@@ -432,6 +432,17 @@ def normalize_origin(value):
         raise ValueError('Use an http(s) origin with no credentials, path, query, or fragment.') from None
 
 
+def _serving_snapshot(snapshot):
+    """Drop the export document only after the store has validated the full pool.
+
+    Ordered bodies, candidate token sets and upload archives remain available
+    to the live portal. A shallow copy keeps the caller's export intact.
+    """
+    if isinstance(snapshot, Snapshot) and snapshot.pools_document:
+        return replace(snapshot, pools_document={})
+    return snapshot
+
+
 class Portal(BoundedHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -450,7 +461,7 @@ class Portal(BoundedHTTPServer):
         self.stopping = False
         self.root = Path(root)
         self.snapshot_lock = threading.RLock()
-        self._snapshot = load_store(self.root)
+        self._snapshot = _serving_snapshot(load_store(self.root))
         self.generation = secrets.token_hex(16)
         self.timeout = timeout
         self.execution_profile = execution
@@ -491,7 +502,7 @@ class Portal(BoundedHTTPServer):
     @snapshot.setter
     def snapshot(self, value):
         with self.snapshot_lock:
-            self._snapshot = value
+            self._snapshot = _serving_snapshot(value)
             self.generation = secrets.token_hex(16)
             self.catalogue_epoch += 1
 
@@ -579,7 +590,13 @@ class Portal(BoundedHTTPServer):
         return self.snapshot.correct_pools
 
     def _key(self, kind, payload, generation):
-        return (self.service_identity, generation, kind, encode(payload).decode('ascii'))
+        """Use the exact bytes checked for admission as the scheduler identity."""
+        if len(payload['studentSource'].encode('utf-8')) > 262144:
+            return None
+        data = encode(payload)
+        if len(data) > 1048576:
+            return None
+        return (self.service_identity, generation, kind, data.decode('ascii'))
 
     def _engine(self, kind, payload):
         budget = self.timeout if kind == 'feedback' else max(30, self.timeout)
@@ -706,10 +723,10 @@ class Portal(BoundedHTTPServer):
         if snapshot is None:
             snapshot, generation = self.capture()
         payload = self.feedback_payload(record, body, metric, snapshot)
-        if len(model(record, body).encode('utf-8')) > 262144 or len(encode(payload)) > 1048576:
+        key = self._key('feedback', payload, generation)
+        if key is None:
             return {'status': 'invalid', 'diagnostics': [{'message': 'The resolved prerequisite model is too large.'}]}
         snapshot = None  # retain only this bounded request, not an old whole catalogue
-        key = self._key('feedback', payload, generation)
         return self._schedule('feedback', key, lambda: self._feedback(record, body, metric, payload), channel, revision)
 
     def _feedback(self, record, body, metric, payload):
@@ -766,10 +783,10 @@ class Portal(BoundedHTTPServer):
         if snapshot is None:
             snapshot, generation = self.capture()
         payload = self.behavior_payload(record, body)
-        if len(model(record, body).encode('utf-8')) > 262144 or len(encode(payload)) > 1048576:
+        key = self._key('behavior', payload, generation)
+        if key is None:
             return {'status': 'invalid', 'message': 'The resolved prerequisite model is too large.'}
         snapshot = None
-        key = self._key('behavior', payload, generation)
         # Fresh sequential observations update the worker's LFU instance pools.
         # Exact in-flight duplicates still share a job; completed observations
         # are retained below solely to explain the instances already displayed.

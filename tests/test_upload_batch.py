@@ -52,6 +52,18 @@ def frame(value):
 
 
 class UploadBatchTests(unittest.TestCase):
+    def test_implicit_conjunctions_are_checked_in_the_same_argument_world(self):
+        common = dict(environmentBefore='sig Node {}\nsig Flag {}\n',
+                      predicateHeader='pred inv[n:Node] ', oracleSolutions=['some Flag'])
+        good = document(**common, correctSolutions=['n in Node\nsome Flag'])
+        bad = document(**common, correctSolutions=['n in Node\nno Flag'])
+        accepted, rejected = validator(b''.join(frame(store._validation_payload(item))
+                                                for item in (good, bad)))
+        self.assertEqual(accepted['status'], 'ok')
+        self.assertEqual(accepted['equivalenceChecks'], 1)
+        self.assertEqual(rejected['code'], 'NOT_EQUIVALENT')
+        self.assertEqual(rejected['candidateIndex'], 1)
+
     def test_real_batch_timeout_reaps_child_cleans_scratch_and_allows_retry(self):
         import admin_upload as upload
         scratch = ROOT / 'build/upload-capacity-validation'

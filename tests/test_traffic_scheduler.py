@@ -1,10 +1,14 @@
 """Ownership and reuse tests using bounded fake evaluators, never JVMs/providers."""
 from concurrent.futures import ThreadPoolExecutor
+import gc
+import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
+import weakref
 
-from traffic_scheduler import Scheduler, ResultCache, EvidenceStore, CapacityError, Superseded
+from traffic_scheduler import Scheduler, ResultCache, EvidenceStore, CapacityError, Superseded, encode
 
 
 class SchedulerTests(unittest.TestCase):
@@ -21,6 +25,9 @@ class SchedulerTests(unittest.TestCase):
             time.sleep(0.005)
 
     def test_twenty_identical_checks_have_one_computation_and_private_results(self):
+        wake = patch.object(self.scheduler.condition, 'notify_all', wraps=self.scheduler.condition.notify_all)
+        notifications = wake.start()
+        self.addCleanup(wake.stop)
         started, release = threading.Event(), threading.Event()
         def work():
             started.set(); release.wait(3)
@@ -34,6 +41,70 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(values[1]['operations'], [1])
         self.assertEqual(self.scheduler.stats()['computations'], 1)
         self.assertEqual(self.scheduler.stats()['joined'], 19)
+        self.assertEqual(self.scheduler.stats()['jobs'], 0)
+        self.assertEqual(notifications.call_count, 1)  # Only the new job wakes dispatchers.
+
+    def test_idle_dispatcher_releases_uncached_job_and_answer(self):
+        class Evaluate:
+            def __call__(self):
+                return {'status': 'ok', 'value': self.payload}
+
+        compute = Evaluate()
+        compute.payload = 'x' * 65536
+        reference = weakref.ref(compute)
+        self.assertEqual(self.scheduler.run('behavior', ('draft',), compute, cacheable=False)['value'],
+                         compute.payload)
+        del compute
+        gc.collect()
+        self.wait_for(lambda: reference() is None)
+        self.assertEqual(self.scheduler.stats()['cacheBytes'], 0)
+
+    def test_cache_insertion_reuses_encoded_answer_and_key_size_and_eviction_skips_decode(self):
+        key = ('version', 'α', 'draft')
+        value = {'status': 'ok', 'operations': [{'message': '✓'}]}
+        cache = self.scheduler.caches['feedback']
+        cache.limit = 1
+        cache[('old',)] = {'status': 'ok'}
+        with patch('traffic_scheduler.encode', wraps=encode) as dumps, \
+                patch('traffic_scheduler.json.loads', wraps=json.loads) as loads:
+            answer = self.scheduler.run('feedback', key, lambda: value)
+            self.assertEqual(dumps.call_count, 2)  # One key and one result.
+            self.assertEqual(loads.call_count, 1)  # Subscriber only.
+        self.assertEqual(cache.bytes, len(encode(key)) + len(encode(value)))
+        self.assertNotIn(('old',), cache)
+        answer['operations'].clear()
+        self.assertEqual(cache[key], value)
+
+    def test_expired_head_does_not_leave_another_key_on_the_same_turn_asleep(self):
+        started, release = threading.Event(), threading.Event()
+        self.scheduler.queue_seconds = 5
+        now = [0]
+        self.scheduler.clock = lambda: now[0]
+        channel = self.scheduler.issue_channel('peer')
+        self.scheduler.observe(channel, 1)
+
+        def blocker():
+            started.set()
+            release.wait(3)
+            return {'status': 'ok'}
+
+        first = self.pool.submit(self.scheduler.run, 'feedback', ('blocker',), blocker)
+        self.assertTrue(started.wait(1))
+        try:
+            expired = self.pool.submit(self.scheduler.run, 'feedback', ('old',), self.fail,
+                                       channel=channel, revision=1)
+            self.wait_for(lambda: self.scheduler.stats()['jobs'] == 2)
+            now[0] = 4
+            next_job = self.pool.submit(self.scheduler.run, 'feedback', ('next',), lambda: {'status': 'ok'},
+                                        channel=channel, revision=1)
+            self.wait_for(lambda: self.scheduler.stats()['jobs'] == 3)
+            now[0] = 5
+        finally:
+            release.set()
+        first.result(1)
+        with self.assertRaises(CapacityError):
+            expired.result(1)
+        self.assertEqual(next_job.result(1), {'status': 'ok'})
         self.assertEqual(self.scheduler.stats()['jobs'], 0)
 
     def test_cancel_A_preserves_B_and_running_owner(self):

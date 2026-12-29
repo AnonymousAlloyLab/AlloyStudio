@@ -31,6 +31,8 @@ export JAVA_HOME="/absolute/path/to/jdk"
 
 The constrained profile uses one persistent feedback worker and one behavioral worker. Worker startup has its own time allowance. Once ready, a feedback worker has 12 seconds by default and behavioral analysis has at least 30 seconds. For other server flags run `./scripts/run.sh --help`. [Runtime profiles and limits](constrained-runtime-spec.md)
 
+On a small server, each of the two workers can use up to 256 MiB of Java heap. Allow additional memory for Python, native JVM allocations, caches and any simultaneous administrator validation. Measure the whole service under overlapping feedback and behavioral requests before increasing the worker count.
+
 AI guidance is optional. Configure a provider once in the private deployment configuration to enable guidance and tutor chat. [AI provider setup](ai-providers.md)
 
 ## Keep or restore exercise data

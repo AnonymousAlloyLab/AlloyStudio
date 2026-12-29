@@ -82,6 +82,28 @@ class PortalProfileTests(unittest.TestCase):
             app._schedule('feedback', ('fixture',), lambda: {}, None, 0)
         self.assertEqual(run.call_args.kwargs['timeout'], 12)
 
+    def test_analysis_keys_reuse_the_checked_payload_and_preserve_byte_limits(self):
+        app = self.app()
+        record = dict(id='p', predicate='p', predicateHeader='pred p ', oracleBody='no A',
+                      environmentBefore='sig A {}\n', environmentAfter='')
+        app.snapshot.correct_pools['p'] = ('no A', 'some A')
+        for evaluate in (app.evaluate, app.evaluate_behavior):
+            with patch.object(server, 'encode', wraps=server.encode) as encode, \
+                    patch.object(app, '_schedule', return_value={'status': 'invalid'}) as schedule:
+                evaluate(record, 'some A // α')
+                encode.assert_called_once()
+                lane, key = schedule.call_args.args[:2]
+                self.assertEqual(key, (app.service_identity, app.generation, lane,
+                                       server.encode(encode.call_args.args[0]).decode('ascii')))
+                schedule.reset_mock()
+                self.assertEqual(evaluate(record, 'α' * 131072)['status'], 'invalid')
+                schedule.assert_not_called()
+        payload = {'studentSource': 'a' * 262144, 'extra': ''}
+        payload['extra'] = 'x' * (1048576 - len(server.encode(payload)))
+        self.assertIsNotNone(app._key('feedback', payload, app.generation))
+        payload['extra'] += 'x'
+        self.assertIsNone(app._key('feedback', payload, app.generation))
+
     def test_standard_profile_retains_explicit_extra_capacity(self):
         app = self.app(resource_profile='standard', workers=2, startup_timeout=15)
         self.assertEqual(app.engine_pool.limits, {'feedback': 2, 'behavior': 1})

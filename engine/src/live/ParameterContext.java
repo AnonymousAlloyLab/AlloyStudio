@@ -4,7 +4,7 @@ import edu.mit.csail.sdg.alloy4.Err;
 import edu.mit.csail.sdg.alloy4.Pos;
 import edu.mit.csail.sdg.ast.*;
 import edu.mit.csail.sdg.parser.CompModule;
-import edu.mit.csail.sdg.parser.CompUtil;
+import edu.mit.csail.sdg.parser.StudioExpressionParser;
 import edu.mit.csail.sdg.translator.A4Solution;
 import edu.mit.csail.sdg.translator.A4TupleSet;
 
@@ -102,8 +102,8 @@ final class ParameterContext {
      */
     Expr parseBody(String body) throws Err {
         if (!isParameterized())
-            return CompUtil.parseOneExpression_fromString(world, "{\n" + body + "\n}");
-        Expr parsed = CompUtil.parseOneExpression_fromString(world,
+            return StudioExpressionParser.parse(world, "{\n" + body + "\n}");
+        Expr parsed = StudioExpressionParser.parse(world,
                 "some " + declarationSource + " | {\n" + body + "\n}").deNOP();
         if (!(parsed instanceof ExprQt quantified) || quantified.op != ExprQt.Op.SOME
                 || quantified.count() != arguments.size() || privateVariable(parsed))

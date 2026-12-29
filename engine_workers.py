@@ -178,6 +178,7 @@ class _Worker:
                         self.parses += count
                     self.expected = None
                 self.incoming.put_nowait(frame['result'])
+                del frame  # Release the parsed response before blocking on the next header.
         except BaseException:
             # No exception text from private output reaches a log or caller.
             if not self.closed.is_set():
@@ -196,6 +197,7 @@ class _Worker:
                         raise BrokenPipeError()
                     view = view[written:]
                 self.process.stdin.flush()
+                del view, data  # Even an empty slice holds the full request buffer.
         except BaseException:
             if not self.closed.is_set():
                 self._fail()

@@ -41,14 +41,17 @@ class ResultCache(OrderedDict):
         self.bytes = 0
 
     def __setitem__(self, key, value):
-        data = encode(value)
-        size = len(data) + len(encode(key))
+        self._store_encoded(key, encode(value), len(encode(key)))
+
+    def _store_encoded(self, key, data, key_size):
+        """Keep the same immutable bytes delivered to subscribers."""
+        size = len(data) + key_size
         if key in self:
             self.__delitem__(key)
         if size > self.budget:
             return
         while self and (len(self) >= self.limit or self.bytes + size > self.budget):
-            self.popitem(last=False)
+            del self[next(iter(self))]  # Eviction needs no decoded copy.
         super().__setitem__(key, (self.clock(), data, size))
         self.bytes += size
 
@@ -189,7 +192,6 @@ class Scheduler:
                     self.counts['superseded'] += 1
             if not job.subscribers and not job.running:
                 self._remove(job, preserve_turn=True)
-        self.condition.notify_all()
 
     def _finish_subscriber(self, job, identifier, result=None, error=None):
         subscriber = job.subscribers.pop(identifier)
@@ -236,11 +238,13 @@ class Scheduler:
                 self.jobs[key] = job
                 self.input_bytes += size
                 self.queues[lane].setdefault(turn, []).append(key)
+                # Only new work or shutdown can wake an idle dispatcher.
+                # Subscribers wait on their own events.
+                self.condition.notify_all()
             else:
                 self.counts['joined'] += 1
             job.subscribers[identifier] = subscriber
             self.subscribers += 1
-            self.condition.notify_all()
         wait_deadline = time.monotonic() + timeout + self.queue_seconds + 1
         while not subscriber.event.is_set():
             with self.condition:
@@ -256,7 +260,6 @@ class Scheduler:
                         for waiting in list(job.subscribers):
                             self._finish_subscriber(job, waiting, error=CapacityError())
                         self._remove(job)
-                        self.condition.notify_all()
                         break
                     remaining = min(remaining, queue_remaining)
                 if remaining <= 0:
@@ -271,6 +274,30 @@ class Scheduler:
             raise TimeoutError()
         return json.loads(subscriber.result)
 
+    def _take_ready(self, lane):
+        """With the condition held, rotate turns until work is found or the queue drains."""
+        turns = self.queues[lane]
+        while turns:
+            turn, keys = turns.popitem(last=False)
+            while keys and keys[0] not in self.jobs:
+                keys.pop(0)
+            if not keys:
+                # A cancelled job only keeps its replacement turn until this visit.
+                continue
+            job = self.jobs[keys.pop(0)]
+            if keys:
+                turns[turn] = keys
+            if self.clock() - job.queued_at >= self.queue_seconds:
+                for identifier in list(job.subscribers):
+                    self._finish_subscriber(job, identifier, error=CapacityError())
+                self._remove(job)
+                continue
+            if job.subscribers:
+                job.running = True
+                self.counts['computations'] += 1
+                return job
+        return None
+
     def _worker(self, lane):
         while True:
             with self.condition:
@@ -278,49 +305,32 @@ class Scheduler:
                 while job is None:
                     if self.stopped:
                         return
-                    turns = self.queues[lane]
-                    for turn in list(turns):
-                        keys = turns[turn]
-                        while keys and keys[0] not in self.jobs:
-                            keys.pop(0)
-                        if not keys:
-                            # Empty replacement turns only retain their place until
-                            # the dispatcher visits; they cannot accumulate forever.
-                            del turns[turn]
-                            continue
-                        candidate = self.jobs[keys.pop(0)]
-                        if keys:
-                            turns.move_to_end(turn)
-                        else:
-                            del turns[turn]
-                        if self.clock() - candidate.queued_at >= self.queue_seconds:
-                            for identifier in list(candidate.subscribers):
-                                self._finish_subscriber(candidate, identifier, error=CapacityError())
-                            self._remove(candidate)
-                            continue
-                        if candidate.subscribers:
-                            job = candidate
-                            job.running = True
-                            self.counts['computations'] += 1
-                            break
+                    job = self._take_ready(lane)
                     if job is None:
-                        self.condition.wait(0.25)
-            result, failure = None, None
-            try:
-                result = encode(job.compute())
-                if len(result) > 4 * 1048576:
-                    raise ValueError('Result exceeds retained evidence cap')
-            except Exception:
-                failure = RuntimeError('Analysis service unavailable')
-            with self.condition:
-                decoded = json.loads(result) if failure is None else None
-                if (job.cacheable and lane in self.caches and decoded is not None
-                        and decoded.get('status') in ('ok', 'invalid')):
-                    self.caches[lane][job.key] = decoded
-                for identifier in list(job.subscribers):
-                    self._finish_subscriber(job, identifier, result, failure)
-                self._remove(job)
-                self.condition.notify_all()
+                        # Submit and close notify under this same lock. Never
+                        # sleep with another key behind an expired turn.
+                        self.condition.wait()
+            self._complete(job)
+
+    def _complete(self, job):
+        # Keep large results and failures out of the idle worker's stack.
+        result, failure, cacheable = None, None, False
+        try:
+            value = job.compute()
+            result = encode(value)
+            if len(result) > 4 * 1048576:
+                raise ValueError('Result exceeds retained evidence cap')
+            cacheable = (job.cacheable and isinstance(value, dict)
+                         and value.get('status') in ('ok', 'invalid'))
+        except Exception:
+            result = None
+            failure = RuntimeError('Analysis service unavailable')
+        with self.condition:
+            if cacheable and job.lane in self.caches:
+                self.caches[job.lane]._store_encoded(job.key, result, job.size)
+            for identifier in list(job.subscribers):
+                self._finish_subscriber(job, identifier, result, failure)
+            self._remove(job)
 
     def stats(self):
         with self.condition:

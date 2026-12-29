@@ -1,5 +1,6 @@
 """Persistent worker transport/lifecycle adversaries and real JVM reuse witnesses."""
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import json
 import os
 from pathlib import Path
@@ -13,9 +14,10 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import weakref
 
 from engine_workers import (EnginePool, EngineTimeout, EngineAcquisitionTimeout,
-                            EngineUnavailable, RESPONSE_BYTES)
+                            EngineUnavailable, RESPONSE_BYTES, _decode)
 from runtime_dependencies import (ProcessBudget, clean_java_environment, run_engine, runtime_classpath,
                                   open_engine_admission)
 
@@ -94,6 +96,42 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertEqual(pool.stats()['launches'], 3)
         self.assertEqual(pool.stats()['completed'], 100)
         self.assertEqual(pool.close()['processBudget']['reserved'], 0)
+
+    def test_idle_transport_releases_request_and_response_before_next_job(self):
+        class Request(bytearray):
+            pass
+
+        class Response(dict):
+            pass
+
+        pool = self.pool(feedback_workers=1)
+        pool.prewarm()
+        worker = pool.workers['feedback'][0]
+        put = worker.outgoing.put_nowait
+        delivered = []
+
+        def track_request(data):
+            request = Request(data)
+            delivered.append(weakref.ref(request))
+            put(request)
+
+        def track_response(data):
+            frame = _decode(data)
+            if 'result' in frame:
+                frame['result'] = Response(frame['result'])
+                delivered.append(weakref.ref(frame['result']))
+            return frame
+
+        with patch.object(worker.outgoing, 'put_nowait', track_request), \
+                patch('engine_workers._decode', track_response):
+            self.assertEqual(pool.evaluate('feedback', {'value': 'draft'}, 3)['value'], 'draft')
+        self.assertEqual(len(delivered), 2)
+        gc.collect()
+        deadline = time.monotonic() + 2
+        while any(reference() is not None for reference in delivered):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.005)
+        self.assertEqual(pool.stats()['lanes']['feedback']['ready'], 1)
 
     def test_minimal_environment_excludes_credentials_options_and_unknowns(self):
         pool = self.pool()
@@ -505,6 +543,26 @@ public class WorkerBoundaryProbe {
             self.assertEqual(self.pool.evaluate('behavior',request,20),self.fresh(request,'behavior'))
         self.assertEqual(self.pool.stats()['launches'],1)
         self.assertEqual(list(self.pool.workers['behavior'][0].directory.iterdir()),[])
+
+    def test_implicit_conjunctions_keep_the_same_behavior_worker(self):
+        for header, body, oracle in (
+                ('pred inv', 'some A\nsome B', 'some A and some B'),
+                ('pred inv[x:A]', 'x in A\nsome B', 'some B'),
+                ('pred inv', 'some A\nno B', 'some A and some B')):
+            prefix = 'sig A {}\nsig B {}\n' + header + ' {\n'
+            request = dict(studentSource=prefix + body + '\n}', studentBody=body,
+                           oracleSource=prefix + oracle + '\n}', predicate='inv')
+            result = self.pool.evaluate('behavior', request, 20)
+            self.assertEqual(result['status'], 'ok')
+            self.assertEqual(result, self.fresh(request, 'behavior'))
+            mismatch = [item['status'] for item in result['categories'][1:3]]
+            if 'no B' in body:
+                self.assertEqual(mismatch, ['sat', 'sat'])
+                self.assertLess(result['score'], 1)
+            else:
+                self.assertEqual(mismatch, ['unsat', 'unsat'])
+                self.assertEqual(result['score'], 1)
+        self.assertEqual(self.pool.stats()['launches'], 1)
 
     def test_late_invalid_reference_still_invalidates_complete_pool(self):
         request=self.request()
